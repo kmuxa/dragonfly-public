@@ -128,6 +128,10 @@ lab's `services/install.sh` installs then appears under **Muxaase › Others** w
 Safe to run again; `--status`, `--update`, `--telegram` and `--remove` cover the rest.
 See [deploy/homelab](deploy/homelab/README.md) for details.
 
+**Updating:** `cd ~/dragonfly && ./install.sh --update` pulls the latest code, rebuilds and restarts.
+Your `.env` settings and custom checks are kept; only the Gatus check history starts fresh. See
+[Updating](deploy/homelab/README.md#updating).
+
 ## Deploy to the cloud
 
 ### 1. Google login (once)

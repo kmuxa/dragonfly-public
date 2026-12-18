@@ -64,6 +64,28 @@ Settings live in two files, both ignored by Git:
 If the home lab's old Gatus still holds port 8882, the installer says so. Remove it with
 `~/homelab/services/install.sh --remove gatus`.
 
+## Updating
+
+```bash
+cd ~/dragonfly && ./install.sh --update
+```
+
+This pulls the latest code (`git pull --ff-only`), rebuilds the image, restarts the container and
+checks it comes back, with no questions asked. These files are never in Git, so updating keeps
+them: `.env` (logins, password hash, secrets, alert settings), `deploy/homelab/.env` (paths and
+port) and your checks in `deploy/homelab/custom/`. The only thing lost is the Gatus check history,
+which lives inside the container and starts fresh whenever the container is recreated.
+
+- **New settings:** a newer version may add optional settings to `.env.example`. Compare with
+  `diff .env.example .env` and copy over the ones you want, then run `./install.sh`.
+- **Local edits:** if the pull refuses because you changed a tracked file, keep your edit with
+  `git stash`, run `./install.sh --update`, then `git stash pop`.
+- **Repository moved:** if the project moves to a new address, point your copy at it with
+  `git remote set-url origin NEW-URL`, then run `./install.sh --update`.
+- **Home lab updates:** update the home lab on its own (`git pull`, then
+  `services/install.sh --update` in `~/homelab`). Dragonfly notices the rewritten
+  `monitoring.json` within a minute.
+
 ## How the checks work
 
 The installer sets `HOMELAB_INVENTORY`, which points the bridge at the inventory. At startup, and
