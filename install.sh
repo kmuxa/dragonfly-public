@@ -209,6 +209,14 @@ telegram_api() { # token method [curl args...]
   printf 'url = "%s/bot%s/%s"\n' "${TELEGRAM_API_URL:-https://api.telegram.org}" "$token" "$method" | curl -sS -m 20 -K - "$@"
 }
 
+# Telegram's own explanation ("Unauthorized"), or curl's (no network, DNS).
+telegram_reason() {
+  local why
+  why=$(sed -n 's/.*"description":"\([^"]*\)".*/\1/p' <<<"$1")
+  [[ -n $why ]] || why=$(head -n 1 <<<"$1")
+  printf '%s' "${why:-no answer from api.telegram.org}" | cut -c1-160
+}
+
 # Home lab checks alert through Telegram, using a bot of your own.
 telegram_setup() { # force
   local force=${1:-0} token="" chat="" reply
@@ -221,17 +229,22 @@ telegram_setup() { # force
   echo "  In Telegram, message @BotFather, send /newbot and copy the token it gives you."
   echo "  (An existing bot's token works too. Press Enter to skip; run ./install.sh --telegram later.)"
   token=$(ask_secret "Bot token")
+  token=${token//[[:space:]]/} # pasted tokens often carry a space or line ending
   [[ -n $token ]] || { step "skipped"; return 0; }
-  [[ $token =~ ^[0-9]+:[A-Za-z0-9_-]+$ ]] || { warn "that doesn't look like a bot token; skipped"; return 0; }
-  reply=$(telegram_api "$token" getMe) || reply=""
-  [[ $reply == *'"ok":true'* ]] || { warn "Telegram rejected the token; skipped"; return 0; }
+  [[ $token =~ ^[0-9]+:[A-Za-z0-9_-]+$ ]] || { warn "that doesn't look like a bot token (digits:letters); skipped"; return 0; }
+  reply=$(telegram_api "$token" getMe 2>&1) || true
+  if [[ $reply != *'"ok":true'* ]]; then
+    warn "Telegram didn't accept the token: $(telegram_reason "$reply")"
+    warn "skipped; check the token with @BotFather (/mybots), then run ./install.sh --telegram"
+    return 0
+  fi
   read -rp "  Now send your bot any message (in a group: add the bot, send /start), then press Enter. " _ || return 0
   reply=$(telegram_api "$token" getUpdates) || reply=""
   chat=$(grep -o '"chat":{"id":-\{0,1\}[0-9]*' <<<"$reply" | tail -n 1 | grep -o -- '-\{0,1\}[0-9]*$') || true
   [[ -n $chat ]] || { warn "no message found; run ./install.sh --telegram to try again"; return 0; }
   reply=$(telegram_api "$token" sendMessage --data-urlencode "chat_id=$chat" \
-    --data-urlencode "text=$(hostname): Dragonfly alerts are connected") || reply=""
-  [[ $reply == *'"ok":true'* ]] || { warn "the test message failed; skipped"; return 0; }
+    --data-urlencode "text=$(hostname): Dragonfly alerts are connected" 2>&1) || true
+  [[ $reply == *'"ok":true'* ]] || { warn "the test message failed: $(telegram_reason "$reply"); skipped"; return 0; }
   env_put "$ENV_FILE" TELEGRAM_BOT_TOKEN "$token"
   env_put "$ENV_FILE" TELEGRAM_CHAT_ID "$chat"
   ok "test message sent; check Telegram"
