@@ -9,7 +9,12 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     CGO_ENABLED=0 GOMAXPROCS=2 go build -p 2 -trimpath -ldflags="-s -w" -o /out/bridge .
 
 FROM glanceapp/glance:v0.8.6 AS glance
-FROM quay.io/oauth2-proxy/oauth2-proxy:v7.15.5 AS oauth2proxy
+FROM quay.io/oauth2-proxy/oauth2-proxy:v7.15.5 AS oauth2proxy-upstream
+# The upstream binary keeps its debug symbols; nothing needs them at runtime.
+FROM alpine:3.24 AS oauth2proxy
+RUN apk add --no-cache binutils
+COPY --from=oauth2proxy-upstream /bin/oauth2-proxy /oauth2-proxy
+RUN strip /oauth2-proxy && /oauth2-proxy --version
 
 # v5.37.0, verified archive: compile the frontend for its authenticated subpath.
 # Never rewrite bundled JavaScript while serving requests.
@@ -51,7 +56,7 @@ RUN apk add --no-cache ca-certificates tzdata \
  && adduser -D -H dragonfly
 WORKDIR /app
 COPY --from=glance /app/glance ./glance
-COPY --from=oauth2proxy /bin/oauth2-proxy ./oauth2-proxy
+COPY --from=oauth2proxy /oauth2-proxy ./oauth2-proxy
 COPY --from=gatus /out/gatus ./gatus
 COPY --from=gatus-web /src/LICENSE ./licenses/Gatus-LICENSE
 COPY build/GATUS-NOTICE.txt ./licenses/Gatus-NOTICE
