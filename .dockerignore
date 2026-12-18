@@ -1,0 +1,6 @@
+.git
+.env
+*.md
+deploy/
+bridge/testdata/
+bridge/*_test.go

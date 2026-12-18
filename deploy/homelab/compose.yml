@@ -1,0 +1,36 @@
+# The whole Dragonfly dashboard on the home lab server. It joins the home lab's
+# Docker network so Gatus can reach each app's healthUrl, and watches the
+# inventory that the home lab's services/install.sh writes. Set up and run by
+# ../../install.sh, which writes this folder's .env (paths and port). See README.md.
+name: dragonfly-homelab
+
+services:
+  dragonfly:
+    build:
+      context: ../..
+    image: dragonfly:homelab
+    env_file:
+      - path: ../../.env
+        format: raw
+    environment:
+      HOMELAB_INVENTORY: /homelab/monitoring.json
+    volumes:
+      # The folder, not the file: install.sh may replace the file, and a single-file
+      # bind mount would keep showing the old copy.
+      - ${HOMELAB_SERVICES_DIR:-${HOME}/homelab/services}:/homelab:ro
+      # Your own Gatus checks (*.yml), copied in at startup; never overwritten.
+      - ./custom:/app/config/gatus.d:ro
+    networks:
+      - homelab
+    ports:
+      # install.sh shares this port over Tailscale (tailscale serve --https=PORT).
+      - "127.0.0.1:${DRAGONFLY_PORT:-8882}:8000"
+    cpus: 1
+    mem_limit: 512m
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+networks:
+  homelab:
+    external: true
+    name: ${HOMELAB_NETWORK:-homelab}

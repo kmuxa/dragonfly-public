@@ -1,0 +1,38 @@
+# Render Blueprint — Dashboard → New → Blueprint → pick this repo.
+# Render asks for each `sync: false` value on first deploy; see .env.example.
+# Public defaults (config/defaults.env) are baked into the image; add any override here or in the UI.
+services:
+  - type: web
+    name: dragonfly
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /ping
+    autoDeploy: true
+    envVars:
+      # auth
+      - { key: PUBLIC_URL, sync: false } # https://dragonfly.onrender.com (or whatever Render assigns)
+      - { key: ALLOWED_EMAILS, sync: false }
+      - { key: OAUTH2_PROXY_CLIENT_ID, sync: false }
+      - { key: OAUTH2_PROXY_CLIENT_SECRET, sync: false }
+      - { key: OAUTH2_PROXY_COOKIE_SECRET, sync: false }
+      - { key: GLANCE_SECRET_KEY, sync: false }
+      - { key: GLANCE_USER, value: dragonfly }
+      - { key: GLANCE_PASSWORD_HASH, sync: false }
+      # feeds
+      - { key: ICS_MINE, sync: false }
+      - { key: ICS_PUBLIC, sync: false }
+      - { key: TODOIST_TOKEN, sync: false }
+      - { key: TMDB_TOKEN, sync: false }
+      # own deployments (blank hides the check)
+      - { key: ENV_SAOT_DEV_WEB_URL, sync: false }
+      - { key: ENV_SAOT_DEV_API_URL, sync: false }
+      - { key: ENV_SAOT_DEV_NATS_URL, sync: false }
+      - { key: ENV_SAOT_DEV_MEILI_URL, sync: false }
+      - { key: ENV_GG_DEV_API_URL, sync: false }
+      - { key: ENV_GG_DEV_NTFY_URL, sync: false }
+      - { key: ENV_GRA_DEV_API_URL, sync: false }
+      - { key: ENV_STAGE_API_URL, sync: false }
+      - { key: ENV_PROD_API_URL, sync: false }
+      # gatus
+      - { key: GATUS_SLACK_WEBHOOK_URL, sync: false }

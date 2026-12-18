@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "host": "homelab",
+  "tailnetName": "homelab.example.ts.net",
+  "network": "homelab",
+  "generatedAt": "2026-12-18T19:00:36Z",
+  "futureField": {"ignored": true},
+  "services": [
+    {"id": "beszel", "description": "Server and container monitoring with history", "port": 8090,
+     "url": "https://homelab.example.ts.net:8090", "healthUrl": "http://beszel:8090/api/health"},
+    {"id": "diun", "description": "Notices new image versions (never updates)", "port": null,
+     "url": "", "healthUrl": ""}
+  ],
+  "checks": [
+    {"id": "internet", "type": "dns", "server": "1.1.1.1", "queryName": "example.com", "queryType": "A"},
+    {"id": "future", "type": "icmp"}
+  ]
+}

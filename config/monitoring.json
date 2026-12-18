@@ -1,0 +1,767 @@
+{
+  "providers": [
+    {
+      "id": "WISE",
+      "label": "Wise",
+      "category": "Money",
+      "icon": "si:wise",
+      "announcements": "https://wise.com/gb/blog/",
+      "feed": "",
+      "statusFormat": "statuspage"
+    },
+    {
+      "id": "ABSA",
+      "label": "ABSA",
+      "category": "Money",
+      "icon": "mdi:bank",
+      "announcements": "https://www.absa.com.gh/news/",
+      "feed": "",
+      "statusFormat": "reachability",
+      "newsOnly": true
+    },
+    {
+      "id": "FIDELITY",
+      "label": "Fidelity",
+      "category": "Money",
+      "icon": "mdi:bank-outline",
+      "announcements": "https://fidelitybank.com.gh/news/",
+      "feed": "",
+      "statusFormat": "reachability",
+      "newsOnly": true
+    },
+    {
+      "id": "BLACKSTAR",
+      "label": "Black Star",
+      "category": "Money",
+      "icon": "mdi:chart-line",
+      "announcements": "https://blackstaradvisory.com/",
+      "feed": "",
+      "statusFormat": "reachability",
+      "newsOnly": true
+    },
+    {
+      "id": "ICWEALTH",
+      "label": "IC Wealth",
+      "category": "Money",
+      "icon": "mdi:finance",
+      "announcements": "https://www.ic.africa/insights/all/",
+      "feed": "",
+      "statusFormat": "reachability",
+      "newsOnly": true
+    },
+    {
+      "id": "MOMO",
+      "label": "MTN MoMo",
+      "category": "Money",
+      "icon": "mdi:cellphone-nfc",
+      "announcements": "https://www.mtn.com/news/",
+      "feed": "",
+      "statusFormat": "reachability",
+      "newsOnly": true
+    },
+    {
+      "id": "BITWARDEN",
+      "label": "Bitwarden",
+      "category": "Security",
+      "icon": "di:bitwarden",
+      "announcements": "https://bitwarden.com/blog/",
+      "feed": "https://bitwarden.com/blog/feed.xml",
+      "statusFormat": "reachability",
+      "adapter": "bitwarden"
+    },
+    {
+      "id": "CHATGPT",
+      "label": "ChatGPT",
+      "category": "AI",
+      "icon": "si:openai",
+      "announcements": "https://openai.com/news/",
+      "feed": "https://openai.com/news/rss.xml",
+      "statusFormat": "statuspage"
+    },
+    {
+      "id": "CODEX",
+      "label": "Codex",
+      "category": "AI",
+      "icon": "si:openai",
+      "announcements": "https://openai.com/codex/",
+      "feed": "https://openai.com/news/rss.xml",
+      "statusFormat": "statuspage"
+    },
+    {
+      "id": "CLAUDE",
+      "label": "Claude Code",
+      "category": "AI",
+      "icon": "si:claude",
+      "announcements": "https://www.anthropic.com/news",
+      "feed": "",
+      "statusFormat": "statuspage"
+    },
+    {
+      "id": "DEGOO",
+      "label": "Degoo",
+      "category": "Storage",
+      "icon": "mdi:cloud-outline",
+      "announcements": "https://degoo.com/",
+      "feed": "",
+      "statusFormat": "reachability"
+    },
+    {
+      "id": "FILEN",
+      "label": "Filen",
+      "category": "Storage",
+      "icon": "di:filen",
+      "announcements": "https://filen.io/hub/",
+      "feed": "https://filen.io/hub/rss/",
+      "statusFormat": "reachability",
+      "adapter": "filen"
+    },
+    {
+      "id": "MEGA",
+      "label": "MEGA",
+      "category": "Storage",
+      "icon": "sh:mega",
+      "announcements": "https://blog.mega.io/",
+      "feed": "",
+      "statusFormat": "reachability"
+    },
+    {
+      "id": "GDRIVE",
+      "label": "Google Drive",
+      "category": "Storage",
+      "icon": "di:google-drive",
+      "announcements": "https://workspaceupdates.googleblog.com/",
+      "feed": "https://workspaceupdates.googleblog.com/feeds/posts/default?alt=rss",
+      "statusFormat": "reachability"
+    },
+    {
+      "id": "GMAIL",
+      "label": "Gmail",
+      "category": "Everyday",
+      "icon": "di:gmail",
+      "announcements": "https://workspaceupdates.googleblog.com/",
+      "feed": "https://workspaceupdates.googleblog.com/feeds/posts/default?alt=rss",
+      "statusFormat": "reachability",
+      "newsOnly": true
+    },
+    {
+      "id": "TODOIST",
+      "label": "Todoist",
+      "category": "Everyday",
+      "icon": "di:todoist",
+      "announcements": "https://www.todoist.com/help/articles/whats-new-WV4aRXgUB",
+      "feed": "",
+      "statusFormat": "reachability"
+    },
+    {
+      "id": "TELEGRAM",
+      "label": "Telegram",
+      "category": "Everyday",
+      "icon": "di:telegram",
+      "announcements": "https://telegram.org/blog",
+      "feed": "",
+      "statusFormat": "reachability"
+    },
+    {
+      "id": "ZOHO",
+      "label": "Zoho Mail",
+      "category": "Everyday",
+      "icon": "di:zoho",
+      "announcements": "https://www.zoho.com/blog/mail/",
+      "feed": "",
+      "statusFormat": "reachability",
+      "adapter": "zoho"
+    },
+    {
+      "id": "RENDER",
+      "label": "Render",
+      "category": "Hosting & Compute",
+      "icon": "si:render",
+      "announcements": "https://render.com/changelog",
+      "feed": "",
+      "statusFormat": "statuspage"
+    },
+    {
+      "id": "VERCEL",
+      "label": "Vercel",
+      "category": "Hosting & Compute",
+      "icon": "di:vercel",
+      "announcements": "https://vercel.com/changelog",
+      "feed": "https://vercel.com/atom",
+      "statusFormat": "statuspage"
+    },
+    {
+      "id": "AZURE",
+      "label": "Azure",
+      "category": "Hosting & Compute",
+      "icon": "di:azure",
+      "announcements": "https://azure.microsoft.com/en-us/updates/",
+      "feed": "https://azure.microsoft.com/en-us/blog/feed/",
+      "statusFormat": "reachability",
+      "adapter": "azure"
+    },
+    {
+      "id": "GITHUB",
+      "label": "GitHub",
+      "category": "Hosting & Compute",
+      "icon": "di:github",
+      "announcements": "https://github.blog/changelog/",
+      "feed": "https://github.blog/changelog/feed/",
+      "statusFormat": "statuspage"
+    },
+    {
+      "id": "CLOUDFLARE",
+      "label": "Cloudflare",
+      "category": "Hosting & Compute",
+      "icon": "di:cloudflare",
+      "announcements": "https://blog.cloudflare.com/",
+      "feed": "https://blog.cloudflare.com/rss/",
+      "statusFormat": "statuspage"
+    },
+    {
+      "id": "FIREBASE",
+      "label": "Firebase",
+      "category": "Hosting & Compute",
+      "icon": "di:firebase",
+      "announcements": "https://firebase.blog/",
+      "feed": "https://firebase.blog/rss.xml",
+      "statusFormat": "reachability",
+      "adapter": "firebase"
+    },
+    {
+      "id": "FCM",
+      "label": "Firebase Cloud Messaging",
+      "category": "Hosting & Compute",
+      "icon": "di:firebase",
+      "announcements": "https://firebase.google.com/support/release-notes/js",
+      "feed": "",
+      "adapter": "firebase",
+      "product": "K2T198LhzrR5kLU8hmkk"
+    },
+    {
+      "id": "SPACESHIP",
+      "label": "Spaceship",
+      "category": "Hosting & Compute",
+      "icon": "mdi:rocket-launch",
+      "announcements": "https://www.spaceship.com/blog/",
+      "feed": "",
+      "statusFormat": "reachability"
+    },
+    {
+      "id": "SUPABASE",
+      "label": "Supabase",
+      "category": "Databases",
+      "icon": "di:supabase",
+      "announcements": "https://supabase.com/changelog",
+      "feed": "https://supabase.com/rss.xml",
+      "statusFormat": "statuspage"
+    },
+    {
+      "id": "ATLAS",
+      "label": "MongoDB Atlas",
+      "category": "Databases",
+      "icon": "di:mongodb",
+      "announcements": "https://www.mongodb.com/blog",
+      "feed": "https://www.mongodb.com/blog/rss",
+      "statusFormat": "statuspage"
+    },
+    {
+      "id": "ASTRA",
+      "label": "AstraDB",
+      "category": "Databases",
+      "icon": "si:datastax",
+      "announcements": "https://www.datastax.com/blog",
+      "feed": "",
+      "statusFormat": "statuspage",
+      "adapter": "astra"
+    },
+    {
+      "id": "REDIS",
+      "label": "Redis Cloud",
+      "category": "Databases",
+      "icon": "di:redis",
+      "announcements": "https://redis.io/blog/",
+      "feed": "https://redis.io/blog/feed/",
+      "statusFormat": "reachability",
+      "adapter": "redis"
+    },
+    {
+      "id": "TWILIO",
+      "label": "Twilio",
+      "category": "Hosting & Compute",
+      "icon": "si:twilio",
+      "announcements": "https://www.twilio.com/en-us/changelog",
+      "feed": "https://www.twilio.com/en-us/blog/feed",
+      "statusFormat": "statuspage"
+    }
+  ],
+  "environments": [
+    {
+      "id": "live",
+      "label": "Live",
+      "deployments": [
+        {
+          "id": "muxaase",
+          "label": "muxaase.com",
+          "url": "https://muxaase.com",
+          "icon": "/assets/muxaase.svg",
+          "urlEnv": "DEPLOY_LIVE_MUXAASE_URL",
+          "statusEnv": "DEPLOY_LIVE_MUXAASE_STATUS_URL",
+          "healthEnv": "DEPLOY_LIVE_MUXAASE_HEALTH_URL",
+          "tokenEnv": "DEPLOY_LIVE_MUXAASE_HEALTH_TOKEN",
+          "gatusName": "muxaase",
+          "gatusGroup": "Live",
+          "kind": "website"
+        },
+        {
+          "id": "veccel",
+          "label": "veccel.org",
+          "url": "https://veccel.org",
+          "icon": "/assets/veccel.svg",
+          "urlEnv": "DEPLOY_LIVE_VECCEL_URL",
+          "statusEnv": "DEPLOY_LIVE_VECCEL_STATUS_URL",
+          "healthEnv": "DEPLOY_LIVE_VECCEL_HEALTH_URL",
+          "tokenEnv": "DEPLOY_LIVE_VECCEL_HEALTH_TOKEN",
+          "gatusName": "veccel",
+          "gatusGroup": "Live",
+          "kind": "website"
+        },
+        {
+          "id": "vics",
+          "label": "vics.edu.gh",
+          "url": "https://vics.edu.gh",
+          "icon": "mdi:server-network",
+          "urlEnv": "DEPLOY_LIVE_VICS_URL",
+          "statusEnv": "DEPLOY_LIVE_VICS_STATUS_URL",
+          "healthEnv": "DEPLOY_LIVE_VICS_HEALTH_URL",
+          "tokenEnv": "DEPLOY_LIVE_VICS_HEALTH_TOKEN",
+          "gatusName": "vics",
+          "gatusGroup": "Live",
+          "kind": "website"
+        },
+        {
+          "id": "spreadaot",
+          "label": "spreadaot.com",
+          "url": "https://spreadaot.com",
+          "icon": "mdi:server-network",
+          "urlEnv": "DEPLOY_LIVE_SPREADAOT_URL",
+          "statusEnv": "DEPLOY_LIVE_SPREADAOT_STATUS_URL",
+          "healthEnv": "DEPLOY_LIVE_SPREADAOT_HEALTH_URL",
+          "tokenEnv": "DEPLOY_LIVE_SPREADAOT_HEALTH_TOKEN",
+          "gatusName": "spreadaot",
+          "gatusGroup": "Live",
+          "kind": "website"
+        },
+        {
+          "id": "spreadaot_api",
+          "label": "spreadaot.api",
+          "url": "",
+          "icon": "mdi:server-network",
+          "urlEnv": "DEPLOY_LIVE_SPREADAOT_API_URL",
+          "statusEnv": "DEPLOY_LIVE_SPREADAOT_API_STATUS_URL",
+          "healthEnv": "DEPLOY_LIVE_SPREADAOT_API_HEALTH_URL",
+          "tokenEnv": "DEPLOY_LIVE_SPREADAOT_API_HEALTH_TOKEN",
+          "gatusName": "spreadaot_api",
+          "gatusGroup": "Live",
+          "legacyHealth": "ENV_PROD_API_URL",
+          "dependencies": [
+            {
+              "id": "mongo",
+              "label": "MongoDB",
+              "icon": "di:mongodb",
+              "statusPath": "mongo",
+              "latencyPath": "",
+              "urlEnv": "DEPLOY_LIVE_SPREADAOT_API_MONGO_URL",
+              "statusEnv": "DEPLOY_LIVE_SPREADAOT_API_MONGO_STATUS_URL"
+            },
+            {
+              "id": "redis",
+              "label": "Redis",
+              "icon": "di:redis",
+              "statusPath": "redis",
+              "latencyPath": "",
+              "urlEnv": "DEPLOY_LIVE_SPREADAOT_API_REDIS_URL",
+              "statusEnv": "DEPLOY_LIVE_SPREADAOT_API_REDIS_STATUS_URL"
+            },
+            {
+              "id": "meilisearch",
+              "label": "Meilisearch",
+              "icon": "di:meilisearch",
+              "statusPath": "meilisearch",
+              "latencyPath": "",
+              "urlEnv": "DEPLOY_LIVE_SPREADAOT_API_MEILISEARCH_URL",
+              "statusEnv": "DEPLOY_LIVE_SPREADAOT_API_MEILISEARCH_STATUS_URL"
+            },
+            {
+              "id": "nats",
+              "label": "NATS",
+              "icon": "si:natsdotio",
+              "statusPath": "nats",
+              "latencyPath": "",
+              "urlEnv": "DEPLOY_LIVE_SPREADAOT_API_NATS_URL",
+              "statusEnv": "DEPLOY_LIVE_SPREADAOT_API_NATS_STATUS_URL"
+            },
+            {
+              "id": "scylla",
+              "label": "ScyllaDB",
+              "icon": "mdi:database",
+              "statusPath": "scylla",
+              "latencyPath": "",
+              "urlEnv": "DEPLOY_LIVE_SPREADAOT_API_SCYLLA_URL",
+              "statusEnv": "DEPLOY_LIVE_SPREADAOT_API_SCYLLA_STATUS_URL"
+            },
+            {
+              "id": "postgres",
+              "label": "Postgres",
+              "icon": "di:postgresql",
+              "statusPath": "postgres",
+              "latencyPath": "",
+              "urlEnv": "DEPLOY_LIVE_SPREADAOT_API_POSTGRES_URL",
+              "statusEnv": "DEPLOY_LIVE_SPREADAOT_API_POSTGRES_STATUS_URL"
+            },
+            {
+              "id": "firebase",
+              "label": "Firebase",
+              "icon": "di:firebase",
+              "statusPath": "firebase",
+              "latencyPath": "",
+              "urlEnv": "DEPLOY_LIVE_SPREADAOT_API_FIREBASE_URL",
+              "statusEnv": "DEPLOY_LIVE_SPREADAOT_API_FIREBASE_STATUS_URL"
+            }
+          ],
+          "gatusConditions": [
+            "[STATUS] == 200",
+            "[BODY].scylla == UP",
+            "[BODY].mongo == UP",
+            "[BODY].redis == UP",
+            "[BODY].nats == UP",
+            "[BODY].postgres == UP",
+            "[BODY].meilisearch == UP"
+          ],
+          "kind": "backend"
+        },
+        {
+          "id": "booommn",
+          "label": "booommn.com",
+          "url": "https://booommn.com",
+          "icon": "mdi:server-network",
+          "urlEnv": "DEPLOY_LIVE_BOOOMMN_URL",
+          "statusEnv": "DEPLOY_LIVE_BOOOMMN_STATUS_URL",
+          "healthEnv": "DEPLOY_LIVE_BOOOMMN_HEALTH_URL",
+          "tokenEnv": "DEPLOY_LIVE_BOOOMMN_HEALTH_TOKEN",
+          "gatusName": "booommn",
+          "gatusGroup": "Live",
+          "kind": "website"
+        },
+        {
+          "id": "gonggong",
+          "label": "gonggong.dev",
+          "url": "",
+          "icon": "mdi:server-network",
+          "urlEnv": "DEPLOY_LIVE_GONGGONG_URL",
+          "statusEnv": "DEPLOY_LIVE_GONGGONG_STATUS_URL",
+          "healthEnv": "DEPLOY_LIVE_GONGGONG_HEALTH_URL",
+          "tokenEnv": "DEPLOY_LIVE_GONGGONG_HEALTH_TOKEN",
+          "gatusName": "gonggong",
+          "gatusGroup": "Live",
+          "legacyHealth": null,
+          "dependencies": [
+            {
+              "id": "mongo",
+              "label": "MongoDB",
+              "icon": "di:mongodb",
+              "statusPath": "components.mongodb.status",
+              "latencyPath": "",
+              "urlEnv": "DEPLOY_LIVE_GONGGONG_MONGO_URL",
+              "statusEnv": "DEPLOY_LIVE_GONGGONG_MONGO_STATUS_URL"
+            }
+          ],
+          "kind": "backend"
+        },
+        {
+          "id": "ntfy",
+          "label": "ntfy.dev",
+          "url": "",
+          "icon": "mdi:server-network",
+          "urlEnv": "DEPLOY_LIVE_NTFY_URL",
+          "statusEnv": "DEPLOY_LIVE_NTFY_STATUS_URL",
+          "healthEnv": "DEPLOY_LIVE_NTFY_HEALTH_URL",
+          "tokenEnv": "DEPLOY_LIVE_NTFY_HEALTH_TOKEN",
+          "gatusName": "ntfy",
+          "gatusGroup": "Live",
+          "kind": "backend"
+        },
+        {
+          "id": "nats",
+          "label": "NATS",
+          "url": "",
+          "icon": "mdi:server-network",
+          "urlEnv": "DEPLOY_LIVE_NATS_URL",
+          "statusEnv": "DEPLOY_LIVE_NATS_STATUS_URL",
+          "healthEnv": "DEPLOY_LIVE_NATS_HEALTH_URL",
+          "tokenEnv": "DEPLOY_LIVE_NATS_HEALTH_TOKEN",
+          "gatusName": "nats",
+          "gatusGroup": "Live",
+          "kind": "backend"
+        }
+      ]
+    },
+    {
+      "id": "staging",
+      "label": "Staging",
+      "deployments": [
+        {
+          "id": "muxaase",
+          "label": "muxaase.vercel.com",
+          "url": "https://muxaase.vercel.com",
+          "icon": "/assets/muxaase.svg",
+          "urlEnv": "DEPLOY_STAGING_MUXAASE_URL",
+          "statusEnv": "DEPLOY_STAGING_MUXAASE_STATUS_URL",
+          "healthEnv": "DEPLOY_STAGING_MUXAASE_HEALTH_URL",
+          "tokenEnv": "DEPLOY_STAGING_MUXAASE_HEALTH_TOKEN",
+          "gatusName": "muxaase",
+          "gatusGroup": "Staging",
+          "kind": "website"
+        },
+        {
+          "id": "veccel",
+          "label": "veccel.vercel.org",
+          "url": "https://veccel.vercel.org",
+          "icon": "/assets/veccel.svg",
+          "urlEnv": "DEPLOY_STAGING_VECCEL_URL",
+          "statusEnv": "DEPLOY_STAGING_VECCEL_STATUS_URL",
+          "healthEnv": "DEPLOY_STAGING_VECCEL_HEALTH_URL",
+          "tokenEnv": "DEPLOY_STAGING_VECCEL_HEALTH_TOKEN",
+          "gatusName": "veccel",
+          "gatusGroup": "Staging",
+          "kind": "website"
+        },
+        {
+          "id": "vics",
+          "label": "vics.edu.gh.vercel.com",
+          "url": "https://vics.edu.gh.vercel.com",
+          "icon": "mdi:server-network",
+          "urlEnv": "DEPLOY_STAGING_VICS_URL",
+          "statusEnv": "DEPLOY_STAGING_VICS_STATUS_URL",
+          "healthEnv": "DEPLOY_STAGING_VICS_HEALTH_URL",
+          "tokenEnv": "DEPLOY_STAGING_VICS_HEALTH_TOKEN",
+          "gatusName": "vics",
+          "gatusGroup": "Staging",
+          "kind": "website"
+        },
+        {
+          "id": "spreadaot",
+          "label": "spreadaot.vercel.com",
+          "url": "https://spreadaot.vercel.com",
+          "icon": "mdi:server-network",
+          "urlEnv": "DEPLOY_STAGING_SPREADAOT_URL",
+          "statusEnv": "DEPLOY_STAGING_SPREADAOT_STATUS_URL",
+          "healthEnv": "DEPLOY_STAGING_SPREADAOT_HEALTH_URL",
+          "tokenEnv": "DEPLOY_STAGING_SPREADAOT_HEALTH_TOKEN",
+          "gatusName": "spreadaot",
+          "gatusGroup": "Staging",
+          "kind": "website"
+        },
+        {
+          "id": "spreadaot_dev",
+          "label": "spreadaot.dev",
+          "url": "",
+          "icon": "mdi:server-network",
+          "urlEnv": "DEPLOY_STAGING_SPREADAOT_DEV_URL",
+          "statusEnv": "DEPLOY_STAGING_SPREADAOT_DEV_STATUS_URL",
+          "healthEnv": "DEPLOY_STAGING_SPREADAOT_DEV_HEALTH_URL",
+          "tokenEnv": "DEPLOY_STAGING_SPREADAOT_DEV_HEALTH_TOKEN",
+          "gatusName": "spreadaot_dev",
+          "gatusGroup": "Staging",
+          "legacyURL": "ENV_SAOT_DEV_WEB_URL",
+          "kind": "website"
+        },
+        {
+          "id": "spreadaot_api",
+          "label": "Spreadaot API",
+          "url": "",
+          "icon": "mdi:server-network",
+          "urlEnv": "DEPLOY_STAGING_SPREADAOT_API_URL",
+          "statusEnv": "DEPLOY_STAGING_SPREADAOT_API_STATUS_URL",
+          "healthEnv": "DEPLOY_STAGING_SPREADAOT_API_HEALTH_URL",
+          "tokenEnv": "DEPLOY_STAGING_SPREADAOT_API_HEALTH_TOKEN",
+          "gatusName": "spreadaot_api",
+          "gatusGroup": "Staging",
+          "legacyHealth": "ENV_SAOT_DEV_API_URL",
+          "dependencies": [
+            {
+              "id": "mongo",
+              "label": "MongoDB",
+              "icon": "di:mongodb",
+              "statusPath": "mongo",
+              "latencyPath": "",
+              "urlEnv": "DEPLOY_STAGING_SPREADAOT_API_MONGO_URL",
+              "statusEnv": "DEPLOY_STAGING_SPREADAOT_API_MONGO_STATUS_URL"
+            },
+            {
+              "id": "redis",
+              "label": "Redis",
+              "icon": "di:redis",
+              "statusPath": "redis",
+              "latencyPath": "",
+              "urlEnv": "DEPLOY_STAGING_SPREADAOT_API_REDIS_URL",
+              "statusEnv": "DEPLOY_STAGING_SPREADAOT_API_REDIS_STATUS_URL"
+            },
+            {
+              "id": "meilisearch",
+              "label": "Meilisearch",
+              "icon": "di:meilisearch",
+              "statusPath": "meilisearch",
+              "latencyPath": "",
+              "urlEnv": "DEPLOY_STAGING_SPREADAOT_API_MEILISEARCH_URL",
+              "statusEnv": "DEPLOY_STAGING_SPREADAOT_API_MEILISEARCH_STATUS_URL"
+            },
+            {
+              "id": "nats",
+              "label": "NATS",
+              "icon": "si:natsdotio",
+              "statusPath": "nats",
+              "latencyPath": "",
+              "urlEnv": "DEPLOY_STAGING_SPREADAOT_API_NATS_URL",
+              "statusEnv": "DEPLOY_STAGING_SPREADAOT_API_NATS_STATUS_URL"
+            },
+            {
+              "id": "scylla",
+              "label": "ScyllaDB",
+              "icon": "mdi:database",
+              "statusPath": "scylla",
+              "latencyPath": "",
+              "urlEnv": "DEPLOY_STAGING_SPREADAOT_API_SCYLLA_URL",
+              "statusEnv": "DEPLOY_STAGING_SPREADAOT_API_SCYLLA_STATUS_URL"
+            },
+            {
+              "id": "postgres",
+              "label": "Postgres",
+              "icon": "di:postgresql",
+              "statusPath": "postgres",
+              "latencyPath": "",
+              "urlEnv": "DEPLOY_STAGING_SPREADAOT_API_POSTGRES_URL",
+              "statusEnv": "DEPLOY_STAGING_SPREADAOT_API_POSTGRES_STATUS_URL"
+            },
+            {
+              "id": "firebase",
+              "label": "Firebase",
+              "icon": "di:firebase",
+              "statusPath": "firebase",
+              "latencyPath": "",
+              "urlEnv": "DEPLOY_STAGING_SPREADAOT_API_FIREBASE_URL",
+              "statusEnv": "DEPLOY_STAGING_SPREADAOT_API_FIREBASE_STATUS_URL"
+            }
+          ],
+          "legacyHealthFallback": "ENV_STAGE_API_URL",
+          "gatusConditions": [
+            "[STATUS] == 200",
+            "[BODY].scylla == UP",
+            "[BODY].mongo == UP",
+            "[BODY].redis == UP",
+            "[BODY].nats == UP",
+            "[BODY].postgres == UP",
+            "[BODY].meilisearch == UP"
+          ],
+          "kind": "backend"
+        },
+        {
+          "id": "gonggong",
+          "label": "gonggong.dev",
+          "url": "",
+          "icon": "mdi:server-network",
+          "urlEnv": "DEPLOY_STAGING_GONGGONG_URL",
+          "statusEnv": "DEPLOY_STAGING_GONGGONG_STATUS_URL",
+          "healthEnv": "DEPLOY_STAGING_GONGGONG_HEALTH_URL",
+          "tokenEnv": "DEPLOY_STAGING_GONGGONG_HEALTH_TOKEN",
+          "gatusName": "gonggong",
+          "gatusGroup": "Staging",
+          "legacyHealth": "ENV_GG_DEV_API_URL",
+          "dependencies": [
+            {
+              "id": "mongo",
+              "label": "MongoDB",
+              "icon": "di:mongodb",
+              "statusPath": "components.mongodb.status",
+              "latencyPath": "",
+              "urlEnv": "DEPLOY_STAGING_GONGGONG_MONGO_URL",
+              "statusEnv": "DEPLOY_STAGING_GONGGONG_MONGO_STATUS_URL"
+            }
+          ],
+          "kind": "backend"
+        },
+        {
+          "id": "ntfy",
+          "label": "ntfy.dev",
+          "url": "",
+          "icon": "mdi:server-network",
+          "urlEnv": "DEPLOY_STAGING_NTFY_URL",
+          "statusEnv": "DEPLOY_STAGING_NTFY_STATUS_URL",
+          "healthEnv": "DEPLOY_STAGING_NTFY_HEALTH_URL",
+          "tokenEnv": "DEPLOY_STAGING_NTFY_HEALTH_TOKEN",
+          "gatusName": "ntfy",
+          "gatusGroup": "Staging",
+          "legacyURL": "ENV_GG_DEV_NTFY_URL",
+          "kind": "backend"
+        },
+        {
+          "id": "dragonfly",
+          "label": "Dragonfly",
+          "url": "",
+          "icon": "mdi:server-network",
+          "urlEnv": "DEPLOY_STAGING_DRAGONFLY_URL",
+          "statusEnv": "DEPLOY_STAGING_DRAGONFLY_STATUS_URL",
+          "healthEnv": "DEPLOY_STAGING_DRAGONFLY_HEALTH_URL",
+          "tokenEnv": "DEPLOY_STAGING_DRAGONFLY_HEALTH_TOKEN",
+          "gatusName": "dragonfly",
+          "gatusGroup": "Staging",
+          "kind": "website"
+        },
+        {
+          "id": "nats",
+          "label": "NATS",
+          "kind": "backend",
+          "url": "",
+          "icon": "si:natsdotio",
+          "urlEnv": "DEPLOY_STAGING_NATS_URL",
+          "statusEnv": "DEPLOY_STAGING_NATS_STATUS_URL",
+          "healthEnv": "DEPLOY_STAGING_NATS_HEALTH_URL",
+          "tokenEnv": "DEPLOY_STAGING_NATS_HEALTH_TOKEN",
+          "gatusName": "nats",
+          "gatusGroup": "Staging"
+        }
+      ]
+    }
+  ],
+  "socials": [
+    {
+      "id": "SAM_ALTMAN",
+      "label": "Sam Altman",
+      "feedEnv": "SOCIAL_SAM_ALTMAN_RSS",
+      "page": "https://x.com/sama"
+    },
+    {
+      "id": "OPENAI",
+      "label": "OpenAI",
+      "feedEnv": "SOCIAL_OPENAI_RSS",
+      "page": "https://x.com/OpenAI"
+    },
+    {
+      "id": "ANTHROPIC",
+      "label": "Anthropic",
+      "feedEnv": "SOCIAL_ANTHROPIC_RSS",
+      "page": "https://x.com/AnthropicAI"
+    },
+    {
+      "id": "DEEPMIND",
+      "label": "Google DeepMind",
+      "feedEnv": "SOCIAL_DEEPMIND_RSS",
+      "page": "https://x.com/GoogleDeepMind"
+    },
+    {
+      "id": "HUGGINGFACE",
+      "label": "Hugging Face",
+      "feedEnv": "SOCIAL_HUGGINGFACE_RSS",
+      "page": "https://x.com/huggingface"
+    }
+  ]
+}

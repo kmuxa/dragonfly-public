@@ -1,0 +1,239 @@
+/* Dragonfly — layered on top of Glance, with accents from the native palette. */
+
+:root {
+  --accent: var(--color-primary);
+  --tile-radius: 14px;
+  --widget-gap: 30px;
+  --widget-content-vertical-padding: 18px;
+  --widget-content-horizontal-padding: 20px;
+  --border-radius: 10px;
+}
+
+body, input, button {
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+}
+
+/* Clear Sigina photo; gallery palettes keep Glance's solid background. */
+html:is([data-theme="default"], [data-theme="default-dark"], [data-theme="sigina"]) body {
+  background-image: url("/assets/pexels-matej-117839-1074882.jpg");
+  background-position: center;
+  background-size: cover;
+  background-attachment: fixed;
+}
+html:is([data-theme="default"], [data-theme="default-dark"], [data-theme="sigina"]) {
+  --color-text-base: #cbd5e1;
+  --color-text-subdue: #cbd5e1;
+  --color-text-base-muted: #cbd5e1;
+  --color-text-highlight: #f1f5f9;
+  --color-widget-background: rgb(30 41 59 / .80);
+}
+
+.logo img { width: 30px; height: 30px; }
+
+/* ── Section demarcation ─────────────────────────────────────────── */
+.nav-item-current { color: var(--accent) !important; }
+.nav-item-current::after { background: var(--accent) !important; }
+
+.widget-header h2,
+.widget-header h2 a,
+.widget-group-title-current { color: var(--accent); letter-spacing: 0.08em; }
+
+.widget-content:not(.widget-content-frameless),
+.widget-group-contents {
+  border-top: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.widget-group-contents .widget-content { border-top: none; }
+
+/* ── Bookmarks → large icon tiles ────────────────────────────────── */
+.widget-type-bookmarks .bookmarks-group { --bookmarks-group-color: var(--accent); }
+
+.widget-type-bookmarks .bookmarks-group-title {
+  font-size: 1.15rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  margin-bottom: 12px;
+}
+
+.widget-type-bookmarks .bookmarks-group > ul.list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
+  gap: 14px;
+}
+
+.widget-type-bookmarks .bookmarks-group > ul.list > li {
+  margin: 0 !important;
+  position: relative;
+  padding: 18px 10px 14px;
+  text-align: center;
+  border-radius: var(--tile-radius);
+  background: color-mix(in srgb, var(--bookmarks-group-color) 10%, var(--color-widget-background));
+  border: 1px solid color-mix(in srgb, var(--bookmarks-group-color) 32%, transparent);
+  transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.widget-type-bookmarks .bookmarks-group > ul.list > li:hover,
+.widget-type-bookmarks .bookmarks-group > ul.list > li:focus-within {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--bookmarks-group-color) 60%, transparent);
+  background: color-mix(in srgb, var(--bookmarks-group-color) 18%, var(--color-widget-background));
+}
+
+.widget-type-bookmarks li > .flex { flex-direction: column; gap: 12px; }
+
+.widget-type-bookmarks .bookmarks-icon-container {
+  margin: 0;
+  padding: 12px;
+  opacity: 1;
+  border-radius: var(--tile-radius);
+  background: color-mix(in srgb, var(--bookmarks-group-color) 22%, transparent);
+}
+
+.widget-type-bookmarks .bookmarks-icon { width: 56px; height: 56px; opacity: 1; }
+
+.widget-type-bookmarks .bookmarks-link {
+  font-size: 1.35rem;
+  line-height: 1.3;
+}
+.widget-type-bookmarks .bookmarks-link::after { display: none; }
+/* Whole tile is clickable. */
+.widget-type-bookmarks .bookmarks-link::before { content: ""; position: absolute; inset: 0; }
+
+.widget-type-bookmarks li > div:not(.flex) {
+  margin: 4px 0 0 !important;
+  font-size: 1.1rem;
+  color: var(--color-text-subdue);
+}
+
+/* ── Custom widgets ──────────────────────────────────────────────── */
+.df-event { display: flex; gap: 14px; align-items: center; }
+.df-event-date {
+  flex-shrink: 0;
+  width: 46px;
+  padding: 6px 0;
+  text-align: center;
+  border-radius: 8px;
+  line-height: 1.1;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+.df-event-date span { display: block; font-size: 1rem; text-transform: uppercase; }
+.df-event-date strong { font-size: 1.7rem; }
+
+.df-task { padding-left: 12px; border-left: 3px solid var(--color-separator); }
+.df-task-p4 { border-left-color: var(--color-negative); }
+.df-task-p3 { border-left-color: var(--color-primary); }
+.df-task-p2 { border-left-color: var(--color-positive); }
+
+.df-poster { width: 160px; overflow: hidden; }
+.df-poster img { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; display: block; }
+
+/* Monitoring columns wrap without truncating service labels or links. */
+.df-monitor-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: 28px;
+  align-items: start;
+}
+.df-row { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 10px; }
+.df-row-icon { width: 26px; height: 26px; flex-shrink: 0; border-radius: 6px; }
+/* Refreshed markup arrives after Glance's one-time lazy-image setup. */
+.df-environment img.df-row-icon, .df-provider-section img.df-row-icon { opacity: 1; }
+.df-row-icon-flat { filter: invert(1); opacity: .85; }
+html[data-scheme="light"] .df-row-icon-flat { filter: none; }
+.df-row .color-subdue, .df-monitor-toolbar .color-subdue, .df-stats-note { color: color-mix(in srgb, var(--color-text-subdue) 60%, var(--color-text-highlight)); }
+.df-row-body { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.df-row-links { display: flex; gap: 6px; flex-wrap: wrap; }
+.df-row-links a, .df-row-links span {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.df-row-links a:hover, .df-row-links a:focus-visible { color: var(--accent); background: color-mix(in srgb, var(--accent) 24%, transparent); }
+.df-row-links span[aria-disabled] { color: var(--color-text-subdue); }
+/* Dependency-rich Spreadaot spans the page; smaller backends share a row. */
+.df-provider-wide { grid-column: 1 / -1; }
+.df-service-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px;
+  align-items: start;
+}
+.df-service-grid > li { margin: 0 !important; padding: 0 !important; border: 0 !important; min-width: 0; }
+.df-deployment-kind + .df-deployment-kind { margin-top: 30px; }
+.df-backends { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
+.df-backend-wide { grid-column: 1 / -1; }
+.df-backend-compact .df-dependencies { grid-template-columns: minmax(0, 1fr); }
+.df-backend { min-width: 0; }
+.df-backend { padding: 20px; border: 1px solid var(--color-separator); border-radius: var(--border-radius); }
+.df-dependencies { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--color-separator); }
+.df-monitor-toolbar { display: flex; justify-content: flex-end; }
+.df-tooltip { position: relative; }
+.df-tooltip-content { position: absolute; top: calc(100% + 10px); right: 0; z-index: 10; width: min(320px, 80vw); padding: 14px; border: 1px solid var(--color-separator); border-radius: 8px; background: var(--color-background); color: var(--color-text-highlight); box-shadow: 0 6px 20px #0004; visibility: hidden; opacity: 0; transition: opacity .15s; }
+.df-tooltip:hover .df-tooltip-content, .df-tooltip:focus-within .df-tooltip-content { visibility: visible; opacity: 1; }
+:where(a, button, summary, input, [tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 3px; }
+.df-action { display: inline-flex; padding: 10px 16px; border-radius: 8px; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--color-widget-background)); }
+.df-action:hover, .df-action:focus-visible { background: color-mix(in srgb, var(--accent) 24%, var(--color-widget-background)); }
+@media (min-width: 1800px) {
+  .df-service-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 1023px) {
+  .df-service-grid, .df-backends { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 600px) {
+  .df-service-grid, .df-backends { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .df-backend { padding: 14px; }
+}
+.df-news-sources summary { cursor: pointer; }
+.df-news-sources { overflow-wrap: anywhere; }
+
+/* GSE quotes */
+.df-quote { display: grid; grid-template-columns: 1fr auto; column-gap: 10px; align-items: baseline; }
+.df-quote-price { grid-column: 2; grid-row: 1; font-size: 1.3rem; color: var(--color-text-highlight); }
+.df-quote-chg { grid-column: 2; grid-row: 2; font-size: 1.1rem; text-align: right; }
+.df-quote-vol { grid-column: 1; grid-row: 2; }
+
+.df-verse { line-height: 1.5; font-style: italic; }
+
+/* ── Phones ──────────────────────────────────────────────────────── */
+@media (max-width: 600px) {
+  :root { --widget-gap: 22px; }
+  /* Phone home-screen grid: 4 across, labels only. */
+  .widget-type-bookmarks .bookmarks-group > ul.list {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .widget-type-bookmarks .bookmarks-group > ul.list > li { padding: 10px 2px 8px; }
+  .widget-type-bookmarks li > .flex { gap: 8px; }
+  .widget-type-bookmarks .bookmarks-icon-container { padding: 8px; }
+  .widget-type-bookmarks .bookmarks-icon { width: 40px; height: 40px; }
+  .widget-type-bookmarks .bookmarks-link {
+    font-size: 1.15rem;
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 100%;
+  }
+  .widget-type-bookmarks li > div:not(.flex) { display: none; }
+  .df-poster { width: 130px; }
+}
+
+/* Shared service search and stable deep-link targets. */
+.df-search { position: relative; }
+.df-search label { display: block; margin-bottom: 8px; }
+.df-search input { width: 100%; padding: 12px 14px; border: 1px solid var(--color-separator); border-radius: 8px; background: var(--color-background); color: var(--color-text-highlight); }
+.df-search-panel { position: absolute; top: calc(100% + 8px); left: 0; right: 0; z-index: 20; padding: 14px; border: 1px solid var(--color-separator); border-radius: 8px; background: var(--color-background); box-shadow: 0 8px 24px #0005; }
+.df-search-panel[hidden], .df-search-retry[hidden] { display: none; }
+.df-search-retry { margin-top: 10px; cursor: pointer; }
+#df-service-results { max-height: min(50vh, 420px); overflow-y: auto; overscroll-behavior: contain; margin-top: 8px; }
+#df-service-results li { display: flex; flex-direction: column; gap: 4px; padding: 10px; border-radius: 6px; cursor: pointer; overflow-wrap: anywhere; }
+#df-service-results li:hover, #df-service-results [aria-selected="true"] { background: color-mix(in srgb, var(--accent) 18%, var(--color-background)); }
+#df-service-results strong { color: var(--color-text-highlight); }
+[data-df-search] { scroll-margin: 24px; }
+.df-search-target { outline: 3px solid var(--accent); outline-offset: 6px; border-radius: 6px; }
+.df-search input { color-scheme: dark; }
+.df-search input::placeholder { color: var(--color-text-subdue); opacity: 1; }
+html[data-scheme="light"] .df-search input { color-scheme: light; }

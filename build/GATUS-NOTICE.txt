@@ -1,0 +1,8 @@
+Gatus v5.37.0 (TwiN/gatus), commit ae605f291928ed9b3bdbe60ae5528cc57631433b.
+Licensed under Apache License 2.0; see Gatus-LICENSE.
+
+Dragonfly modifies the frontend at build time with gatus-prefix.patch:
+Vue publicPath, API and badge URLs, chart base URL, OIDC link, HTML assets,
+and web manifest paths use /gatus/. The unused endpoint chart binding is removed.
+The Go backend remains upstream source. The modified frontend is embedded in it.
+Source: https://github.com/TwiN/gatus/tree/v5.37.0

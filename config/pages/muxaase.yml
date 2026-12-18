@@ -1,0 +1,110 @@
+- name: Muxaase
+  slug: muxaase
+  width: wide
+  head-widgets:
+    - $include: ../widgets/service-search.yml
+
+  columns:
+    - size: full
+      widgets:
+        - type: html
+          title: Monitoring
+          source: |
+            <div class="df-monitor-toolbar"><div class="df-tooltip"><a class="df-action" href="/gatus/" aria-describedby="df-gatus-help">Open Gatus ↗</a><p class="df-tooltip-content size-h6" id="df-gatus-help" role="tooltip">Refresh every minute · deployment checks every two minutes. Last checked shows the measurement's age; Gatus identifies its source.</p></div></div>
+            <p class="df-refresh-status size-h6 color-negative" role="status"></p>
+
+        - type: group
+          widgets:
+            - type: custom-api
+              title: Live
+              cache: 1m
+              url: http://127.0.0.1:7801/deployments
+              options: { environment: live }
+              template: &deployments-template |
+                {{ define "df-service-row" }}
+                <div class="df-row">
+                  <img class="df-row-icon {{ if findMatch "simple-icons|@mdi" (.String "iconUrl") }}df-row-icon-flat{{ end }}" src="{{ .String "iconUrl" }}" alt="" loading="lazy"{{ if .String "iconFallback" }} onerror="this.onerror=null;this.classList.add('df-row-icon-flat');this.src='{{ .String "iconFallback" }}'"{{ end }}>
+                  <div class="df-row-body">
+                    <p class="color-highlight">{{ .String "label" }}</p>
+                    <p class="size-h6">
+                      {{ $state := .String "state" }}
+                      {{ if eq (.String "measurementSource") "none" }}⚪ No check{{ else }}
+                      {{ if eq $state "ok" }}🟢 OK{{ else if eq $state "minor" }}🟡 Degraded{{ else if or (eq $state "major") (eq $state "down") }}🔴 Error{{ else }}⚪ Unknown{{ end }}
+                      · {{ if .Bool "latencyAvailable" }}{{ .Int "latencyMs" }} ms{{ else }}—{{ end }}{{ end }}
+                    </p>
+                    {{ if eq (.String "measurementSource") "unconfigured" }}
+                    <details class="size-h6 color-subdue"><summary>Not configured · setup</summary><p>{{ .String "description" }}</p></details>
+                    {{ else if .String "description" }}<p class="size-h6 color-subdue">{{ .String "description" }}</p>{{ end }}
+                    {{ if ne (.String "measurementSource") "none" }}<p class="size-h6 color-subdue">{{ .String "measurementSource" }}{{ if .Exists "measuredAt" }} · Last checked <span class="df-measurement-time" title="{{ .String "measuredAt" }}" {{ .String "measuredAt" | parseTime "rfc3339" | toRelativeTime }}></span>{{ if not (.Bool "fresh") }} · <strong>Stale</strong>{{ end }}{{ else if ne (.String "measurementSource") "unconfigured" }} · Awaiting first check{{ end }}</p>{{ end }}
+                  </div>
+                  <div class="df-row-links size-h6">
+                    {{ if .String "signin" }}<a href="{{ .String "signin" }}" target="_blank" rel="noreferrer">Open</a>{{ else }}<span aria-disabled="true">Open</span>{{ end }}
+                    {{ if .String "status" }}<a href="{{ .String "status" }}" target="_blank" rel="noreferrer">{{ .String "statusLabel" }}</a>{{ else }}<span aria-disabled="true">Status</span>{{ end }}
+                  </div>
+                </div>
+                {{ end }}
+                {{ if ne .Response.StatusCode 200 }}
+                <p class="color-subdue">Deployment monitoring is unavailable.</p>
+                {{ else }}
+                {{ $environment := .Options.StringOr "environment" "live" }}
+                {{ if eq $environment "others" }}
+                <p class="size-h6 color-subdue margin-bottom-10">Refresh every minute · home lab apps every two minutes, the internet DNS check and Dragonfly mirrors every five. Home lab checks run only where Dragonfly can reach the home lab network.</p>
+                {{ else }}
+                <p class="size-h6 color-subdue margin-bottom-10">Refresh every minute · scheduled Gatus checks every two minutes and backend health. Dependency latency is shown only when reported by the backend.</p>
+                {{ end }}
+                <div class="df-environment">
+                {{ range .JSON.Array "environments" }}{{ if and (eq (.String "id") $environment) (eq $environment "others") }}
+                {{ $services := .Array "services" }}{{ $label := .String "label" }}
+                {{ if eq (len $services) 0 }}<p class="color-subdue">No other checks yet. Set HOMELAB_INVENTORY on the home lab host, or wait for the first Gatus results.</p>{{ end }}
+                {{ range .Array "groups" }}{{ $group := .String "label" }}
+                <section class="df-deployment-kind">
+                  <h3 class="size-h3 color-highlight margin-bottom-10">{{ $group }}</h3>
+                  <div class="df-service-grid">
+                  {{ range $services }}{{ if eq (.String "group") $group }}
+                    <section class="df-deployment" id="df-service-others-{{ .String "name" }}" data-df-search data-name="{{ .String "label" }}" data-context="Muxaase · {{ $label }} · {{ $group }}">{{ template "df-service-row" . }}</section>
+                  {{ end }}{{ end }}
+                  </div>
+                </section>
+                {{ end }}
+                {{ else if eq (.String "id") $environment }}{{ $label := .String "label" }}
+                <section class="df-deployment-kind">
+                  <h3 class="size-h3 color-highlight margin-bottom-10">Websites</h3>
+                  <div class="df-service-grid">
+                  {{ range .Array "services" }}{{ if eq (.String "kind") "website" }}
+                    <section class="df-deployment" id="df-service-{{ $environment }}-{{ .String "name" }}" data-df-search data-name="{{ .String "label" }}" data-context="Muxaase · {{ $label }} · Websites">{{ template "df-service-row" . }}</section>
+                  {{ end }}{{ end }}
+                  </div>
+                </section>
+                <section class="df-deployment-kind">
+                  <h3 class="size-h3 color-highlight margin-bottom-10">Backend</h3>
+                  <div class="df-backends">
+                  {{ range .Array "services" }}{{ if eq (.String "kind") "backend" }}
+                    <section id="df-service-{{ $environment }}-{{ .String "name" }}" data-df-search data-name="{{ .String "label" }}" data-context="Muxaase · {{ $label }} · Backend" class="df-deployment df-backend {{ if eq (.String "name") "spreadaot_api" }}df-backend-wide{{ else }}df-backend-compact{{ end }}">
+                      {{ template "df-service-row" . }}
+                      {{ if gt (len (.Array "dependencies")) 0 }}
+                      <ul class="df-dependencies df-service-grid list">
+                        {{ $parent := .String "name" }}{{ $parentLabel := .String "label" }}
+                        {{ range .Array "dependencies" }}<li id="df-service-{{ $environment }}-{{ $parent }}-{{ .String "name" }}" data-df-search data-name="{{ .String "label" }}" data-context="Muxaase · {{ $label }} · {{ $parentLabel }} · Backend dependencies">{{ template "df-service-row" . }}</li>{{ end }}
+                      </ul>
+                      {{ end }}
+                    </section>
+                  {{ end }}{{ end }}
+                  </div>
+                </section>
+                {{ end }}{{ end }}
+                </div>
+                {{ end }}
+
+            - type: custom-api
+              title: Staging
+              cache: 1m
+              url: http://127.0.0.1:7801/deployments
+              options: { environment: staging }
+              template: *deployments-template
+
+            - type: custom-api
+              title: Others
+              cache: 1m
+              url: http://127.0.0.1:7801/deployments
+              options: { environment: others }
+              template: *deployments-template

@@ -1,0 +1,11 @@
+# Only the embedded frontend uses this subpath. Standalone Gatus uses its root UI.
+ui:
+  title: Dragonfly · Gatus
+  link: /gatus/
+  buttons:
+    - name: Dashboard
+      link: /muxaase
+  favicon:
+    default: /gatus/favicon.ico
+    size16x16: /gatus/favicon-16x16.png
+    size32x32: /gatus/favicon-32x32.png

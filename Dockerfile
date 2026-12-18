@@ -1,0 +1,66 @@
+# oauth2-proxy (:$PORT) → gateway (:7802) → Glance (:8080) or Gatus (:8082).
+
+FROM golang:1.27-alpine AS bridge
+WORKDIR /src
+COPY bridge/go.mod bridge/go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+COPY bridge/ ./
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOMAXPROCS=2 go build -p 2 -trimpath -ldflags="-s -w" -o /out/bridge .
+
+FROM glanceapp/glance:v0.8.6 AS glance
+FROM quay.io/oauth2-proxy/oauth2-proxy:v7.15.5 AS oauth2proxy
+
+# v5.37.0, verified archive: compile the frontend for its authenticated subpath.
+# Never rewrite bundled JavaScript while serving requests.
+FROM node:22-alpine AS gatus-web
+RUN apk add --no-cache curl patch
+WORKDIR /src
+RUN curl -fsSL https://codeload.github.com/TwiN/gatus/tar.gz/ae605f291928ed9b3bdbe60ae5528cc57631433b -o /tmp/gatus.tar.gz \
+ && echo "79145709c1f5328fa01ff472d6c1d083cc8eb1bba90ea2dc6def628e88e3c406  /tmp/gatus.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/gatus.tar.gz --strip-components=1 \
+ && rm /tmp/gatus.tar.gz
+WORKDIR /src/web/app
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
+COPY build/gatus-prefix.patch /tmp/gatus-prefix.patch
+RUN cd /src && patch -p1 < /tmp/gatus-prefix.patch
+RUN NODE_OPTIONS=--max-old-space-size=768 npm run build \
+ && ! grep -q 'process.env.BASE_URL' ../static/js/app.js
+
+FROM golang:1.27-alpine AS gatus
+WORKDIR /src
+COPY --from=gatus-web /src/go.mod /src/go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+COPY --from=gatus-web /src/ ./
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOMAXPROCS=2 go build -p 2 -trimpath -ldflags="-s -w" -o /out/gatus .
+
+# A small, one-shot image for the standalone monitoring recipe.
+FROM alpine:3.24 AS check-generator
+RUN apk add --no-cache ca-certificates
+WORKDIR /app
+COPY --from=bridge /out/bridge ./bridge
+COPY config/defaults.env config/monitoring.json config/gatus.yml ./config/
+COPY build/generate-checks.sh ./generate-checks.sh
+ENTRYPOINT ["/app/generate-checks.sh"]
+
+FROM alpine:3.24
+# Modal needs to install its runtime into the image, so it builds with RUN_AS=root.
+ARG RUN_AS=dragonfly
+RUN apk add --no-cache ca-certificates tzdata \
+ && adduser -D -H dragonfly
+WORKDIR /app
+COPY --from=glance /app/glance ./glance
+COPY --from=oauth2proxy /bin/oauth2-proxy ./oauth2-proxy
+COPY --from=gatus /out/gatus ./gatus
+COPY --from=gatus-web /src/LICENSE ./licenses/Gatus-LICENSE
+COPY build/GATUS-NOTICE.txt ./licenses/Gatus-NOTICE
+COPY --from=bridge /out/bridge ./bridge
+COPY entrypoint.sh ./
+COPY config/ ./config/
+COPY assets/ ./assets/
+
+ENV PORT=8000 TZ=Africa/Accra
+EXPOSE 8000
+USER ${RUN_AS}
+ENTRYPOINT ["/app/entrypoint.sh"]

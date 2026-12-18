@@ -1,0 +1,69 @@
+# Dragonfly — Glance config. Pages live in config/pages/*.yml.
+# Docs: https://github.com/glanceapp/glance/blob/v0.8.6/docs/configuration.md
+
+server:
+  host: 127.0.0.1          # only oauth2-proxy talks to Glance
+  port: 8080
+  proxied: true
+  assets-path: /app/assets
+
+# Second lock behind the Google login. Remove this block to rely on Google alone.
+auth:
+  secret-key: ${GLANCE_SECRET_KEY}
+  users:
+    ${GLANCE_USER}:
+      password-hash: ${GLANCE_PASSWORD_HASH}
+
+branding:
+  app-name: Dragonfly
+  logo-url: /assets/logo.svg
+  favicon-url: /assets/logo.svg
+  app-icon-url: /assets/app-icon.png
+  app-background-color: "#0d1422"
+  hide-footer: true
+
+document:
+  # Page metadata and versioned dashboard enhancements.
+  head: |
+    <script>document.documentElement.dataset.page = location.pathname.split('/').filter(Boolean)[0] || 'home'</script>
+    <script src="/assets/home-refresh.js?v=20261009-2" defer></script>
+    <script src="/assets/monitoring.js?v=20261218-1" defer></script>
+    <script src="/assets/service-search.js?v=20261218-1" defer></script>
+
+theme:
+  # Default and named Sigina share the observed dark Slate appearance.
+  background-color: 215 28 17
+  primary-color: 215 20 80
+  positive-color: 150 50 55
+  negative-color: 4 70 66
+  contrast-multiplier: 1.2
+  text-saturation-multiplier: 1
+  custom-css-file: /assets/dragonfly.css?v=20261009-2
+  presets:
+    sigina:
+      background-color: 215 28 17
+      primary-color: 215 20 80
+      positive-color: 150 50 55
+      negative-color: 4 70 66
+      contrast-multiplier: 1.2
+      text-saturation-multiplier: 1
+    # Exact palettes from Glance's docs/themes.md gallery.
+    teal-city:
+      background-color: 225 14 15
+      primary-color: 157 47 65
+      contrast-multiplier: 1.1
+    catppuccin-macchiato:
+      background-color: 232 23 18
+      contrast-multiplier: 1.2
+      primary-color: 220 83 75
+      positive-color: 105 48 72
+      negative-color: 351 74 73
+    tucan:
+      background-color: 50 1 6
+      primary-color: 24 97 58
+      negative-color: 209 88 54
+
+pages:
+  - $include: pages/home.yml
+  - $include: pages/muxaase.yml
+  - $include: pages/services.yml

@@ -1,0 +1,398 @@
+# HOME — daily feed. Accent: teal.
+# Layout: [small: time & plans] [full: search, reads, videos, TV] [small: markets, scripture, events, media]
+# URLs/tokens come from .env (see .env.example); feed lists live here on purpose — they're content, not config.
+
+- name: Home
+  slug: home
+  width: wide
+  head-widgets:
+    - $include: ../widgets/service-search.yml
+
+  columns:
+    # ── Left: time & plans ─────────────────────────────────────────────
+    - size: small
+      widgets:
+        - type: clock
+          hour-format: 24h
+          timezones:
+            - { timezone: Europe/London, label: London }
+            - { timezone: America/New_York, label: New York }
+
+        - type: server-stats
+          title: Runtime-visible CPU · memory · disk
+          servers:
+            - type: local
+              name: Runtime / surrounding VM
+              hide-swap: true
+              hide-mountpoints-by-default: true
+              mountpoints:
+                "/":
+                  name: Root disk
+                  hide: false
+
+        - type: html
+          title: Stats scope
+          source: |
+            <p class="df-stats-note size-h6 color-subdue">CPU, memory and root-disk usage visible to Glance. These may describe the surrounding VM rather than container resource limits.</p>
+
+        - type: calendar
+          first-day-of-week: monday
+
+        - type: custom-api
+          title: My events
+          title-url: ${SVC_GCAL_URL}
+          cache: 10m
+          url: http://127.0.0.1:7801/events/mine?days=30&limit=12
+          template: &events-template |
+            {{ if .JSON.Exists "notice" }}
+              <p class="color-subdue">{{ .JSON.String "notice" }}</p>
+            {{ else if eq (len (.JSON.Array "events")) 0 }}
+              <p class="color-subdue">Nothing coming up.</p>
+            {{ else }}
+            <ul class="list list-gap-14 collapsible-container" data-collapse-after="5">
+              {{ range .JSON.Array "events" }}
+              {{ $start := .String "start" | parseTime "rfc3339" }}
+              <li class="df-event" data-df-key="{{ .String "title" }}|{{ .String "start" }}|{{ .String "end" }}">
+                <div class="df-event-date">
+                  <span>{{ $start | formatTime "Jan" }}</span>
+                  <strong>{{ $start | formatTime "2" }}</strong>
+                </div>
+                <div class="min-width-0">
+                  <p class="color-highlight text-truncate">{{ .String "title" }}</p>
+                  <p class="size-h6 color-subdue text-truncate">
+                    {{ $start | formatTime "Mon" }} ·
+                    {{ if .Bool "allDay" }}All day{{ else }}{{ $start | formatTime "15:04" }}{{ end }}
+                    {{ if .String "location" }} · {{ .String "location" }}{{ end }}
+                  </p>
+                </div>
+              </li>
+              {{ end }}
+            </ul>
+            {{ end }}
+
+        - type: custom-api
+          title: Todo
+          title-url: ${SVC_TODOIST_URL}/app
+          cache: 1s
+          url: http://127.0.0.1:7801/todo
+          template: |
+            <div class="df-home-snapshot" data-df-snapshot="todo">
+            {{ if .JSON.String "notice" }}<p class="color-subdue">{{ .JSON.String "notice" }}</p>{{ end }}
+            {{ if .JSON.Bool "stale" }}<p class="color-subdue">Stale · showing the last complete task list.</p>{{ end }}
+            {{ if .JSON.Exists "measuredAt" }}<p class="size-h6 color-subdue">Snapshot {{ .JSON.String "measuredAt" | parseTime "rfc3339" | formatTime "Jan 2, 15:04 MST" }}</p>{{ end }}
+            {{ if and (eq (.JSON.String "state") "ready") (eq (len (.JSON.Array "items")) 0) }}
+              <p class="color-subdue">No incomplete tasks.</p>
+            {{ else }}
+            <ul class="list list-gap-10 collapsible-container" data-collapse-after="6">
+              {{ range .JSON.Array "items" }}
+              <li class="df-task df-task-p{{ .Int "priority" }}" data-df-key="{{ .String "id" }}">
+                <a class="color-highlight" href="https://app.todoist.com/app/task/{{ .String "id" }}" target="_blank" rel="noreferrer">{{ .String "content" }}</a>
+                {{ if .String "description" }}<p class="size-h6 color-subdue">{{ .String "description" }}</p>{{ end }}
+                {{ if .String "due.date" }}<p class="size-h6 color-subdue">Due {{ .String "due.date" }}{{ if .String "due.string" }} · {{ .String "due.string" }}{{ end }}</p>{{ end }}
+              </li>
+              {{ end }}
+            </ul>
+            {{ end }}
+            <p class="df-home-refresh-status size-h6 color-subdue" role="status"></p>
+            </div>
+
+        - type: custom-api
+          title: Remote jobs
+          title-url: https://remotive.com/remote-jobs/software-dev
+          cache: 2h
+          url: https://remotive.com/api/remote-jobs?category=software-dev&limit=30
+          template: |
+            <ul class="list list-gap-10 collapsible-container" data-collapse-after="6">
+            {{ range .JSON.Array "jobs" }}
+              {{ $loc := .String "candidate_required_location" }}
+              {{ if or (eq $loc "Worldwide") (eq $loc "Anywhere") (findMatch "(?i)africa|ghana|emea|worldwide|anywhere|global" $loc) }}
+              <li>
+                <a class="color-highlight block text-truncate" href="{{ .String "url" }}" target="_blank" rel="noreferrer">{{ .String "title" }}</a>
+                <p class="size-h6 color-subdue text-truncate">{{ .String "company_name" }} · {{ $loc }} · <span {{ .String "publication_date" | parseTime "2006-01-02T15:04:05" | toRelativeTime }}></span></p>
+              </li>
+              {{ end }}
+            {{ end }}
+            </ul>
+
+    # ── Centre: reading & watching ─────────────────────────────────────
+    - size: full
+      widgets:
+        - type: group
+          widgets:
+            - type: rss
+              title: AI
+              style: detailed-list
+              limit: 10
+              collapse-after: 6
+              cache: 1h
+              feeds:
+                - { url: "https://hnrss.org/newest?q=AI+OR+LLM+OR+machine+learning+OR+OpenAI+OR+neural&search_attrs=title", title: "HN · AI" }
+                - { url: "https://openai.com/news/rss.xml", title: OpenAI }
+                - { url: "https://blog.google/technology/ai/rss/", title: Google AI }
+                - { url: "https://huggingface.co/blog/feed.xml", title: Hugging Face }
+                - { url: "https://simonwillison.net/atom/everything/", title: Simon Willison }
+                - { url: "https://the-decoder.com/feed/", title: The Decoder }
+                - { url: "https://www.reddit.com/r/MachineLearning/.rss", title: "Reddit · AI" }
+            - type: rss
+              title: Code
+              style: detailed-list
+              limit: 10
+              collapse-after: 6
+              cache: 1h
+              feeds:
+                - { url: "https://hnrss.org/newest?q=programming+OR+compiler+OR+Kotlin+OR+Golang+OR+Swift+OR+software&search_attrs=title", title: "HN · Code" }
+                - { url: "https://blog.jetbrains.com/kotlin/feed/", title: Kotlin }
+                - { url: "https://go.dev/blog/feed.atom", title: Go }
+                - { url: "https://android-developers.googleblog.com/feeds/posts/default?alt=rss", title: Android Devs }
+                - { url: "https://developer.apple.com/news/rss/news.rss", title: Apple Devs }
+                - { url: "https://www.swiftbysundell.com/rss", title: Swift by Sundell }
+                - { url: "https://www.reddit.com/r/programming/.rss", title: "Reddit · Programming" }
+            - type: rss
+              title: Tech
+              style: detailed-list
+              limit: 10
+              collapse-after: 6
+              cache: 1h
+              feeds:
+                - { url: "https://hnrss.org/newest?q=technology+OR+hardware+OR+chip+OR+smartphone+OR+Linux&search_attrs=title", title: "HN · Tech" }
+                - { url: "https://www.theverge.com/rss/index.xml", title: The Verge }
+                - { url: "https://feeds.arstechnica.com/arstechnica/index", title: Ars Technica }
+                - { url: "https://9to5google.com/feed/", title: 9to5Google }
+                - { url: "https://9to5mac.com/feed/", title: 9to5Mac }
+                - { url: "https://www.androidauthority.com/feed/", title: Android Authority }
+                - { url: "https://www.engadget.com/rss.xml", title: Engadget (deals) }
+                - { url: "https://www.reddit.com/r/technology/.rss", title: "Reddit · Technology" }
+            - type: rss
+              title: Business
+              style: detailed-list
+              limit: 10
+              collapse-after: 6
+              cache: 1h
+              feeds:
+                - { url: "https://hnrss.org/newest?q=startup+OR+business+OR+economy+OR+finance+OR+revenue&search_attrs=title", title: "HN · Business" }
+                - { url: "https://techcabal.com/feed/", title: TechCabal }
+                - { url: "https://www.techinafrica.com/feed/", title: Tech in Africa }
+                - { url: "https://feeds.feedburner.com/TechCrunch/startups", title: TC Startups }
+                - { url: "https://www.ycombinator.com/blog/rss", title: Y Combinator }
+                - { url: "https://ghanatalksbusiness.com/feed/", title: Ghana Talks Business }
+                - { url: "https://restofworld.org/feed/latest/", title: Rest of World }
+                - { url: "https://www.reddit.com/r/business/.rss", title: "Reddit · Business" }
+            - type: rss
+              title: Education
+              style: detailed-list
+              limit: 10
+              collapse-after: 6
+              cache: 2h
+              feeds:
+                - { url: "https://hnrss.org/newest?q=education+OR+teaching+OR+learning+OR+university+OR+school&search_attrs=title", title: "HN · Education" }
+                - { url: "https://www.edsurge.com/articles_rss", title: EdSurge }
+                - { url: "https://www.edutopia.org/rss.xml", title: Edutopia }
+                - { url: "https://www.reddit.com/r/education/.rss", title: "Reddit · Education" }
+            - type: rss
+              title: Jobs
+              style: detailed-list
+              limit: 10
+              collapse-after: 8
+              cache: 1h
+              feeds:
+                - { url: "https://hnrss.org/jobs", title: "HN · Hiring" }
+                - { url: "https://weworkremotely.com/categories/remote-programming-jobs.rss", title: WWR }
+                - { url: "https://himalayas.app/jobs/rss", title: Himalayas }
+                - { url: "https://jobicy.com/?feed=job_feed", title: Jobicy }
+
+        - type: custom-api
+          title: Social · AI voices
+          options: { show-sources: true }
+          cache: 3h
+          url: http://127.0.0.1:7801/social
+          template: |
+            {{ if ne .Response.StatusCode 200 }}
+            <p class="color-subdue">News is unavailable.</p>
+            {{ else }}
+            <ul class="list list-gap-14 collapsible-container" data-collapse-after="8">
+            {{ range .JSON.Array "items" }}
+              <li>
+                <a class="color-highlight" href="{{ .String "url" }}" target="_blank" rel="noreferrer">{{ .String "title" }}</a>
+                <p class="size-h6 color-subdue">{{ .String "source" }} · {{ if .Exists "publishedAt" }}<span {{ .String "publishedAt" | parseTime "rfc3339" | toRelativeTime }}></span>{{ else }}Publication time unavailable{{ end }}</p>
+              </li>
+            {{ end }}
+            </ul>
+            {{ if eq (len (.JSON.Array "items")) 0 }}<p class="color-subdue">No feed items available.</p>{{ end }}
+            <details class="df-news-sources margin-top-10" {{ if .Options.BoolOr "show-sources" false }}open{{ end }}>
+              <summary class="size-h6 color-subdue">Sources &amp; feed setup</summary>
+              <ul class="list list-gap-10 margin-top-10">
+              {{ range .JSON.Array "sources" }}
+                <li>{{ if .String "url" }}<a class="color-highlight" href="{{ .String "url" }}" target="_blank" rel="noreferrer">{{ .String "label" }} · announcements</a>{{ else }}{{ .String "label" }}{{ end }}
+                {{ if .String "notice" }}<p class="size-h6 color-subdue">{{ .String "notice" }}</p>{{ end }}</li>
+              {{ end }}
+              </ul>
+            </details>
+            {{ end }}
+
+        - type: group
+          widgets:
+            - type: videos
+              title: Videos · AI & code
+              style: horizontal-cards
+              limit: 20
+              cache: 1h
+              channels:
+                - UCsBjURrPoezykLs9EqgamOA # Fireship
+                - UCrDwWp7EBBv4NwvScIpBDOA # Anthropic
+                - UCXZCJLdBC09xxGZ6gcdrc6A # OpenAI
+                - UCKNTZMRHPLXfqlbdOI7mCkg # Philipp Lackner (Kotlin/Android)
+                - UCVHFbqXqoYvEWM1Ddxl0QDg # Android Developers
+                - UCP7uiEZIqci43m22KDl0sNw # Kotlin by JetBrains
+                - UCEXtPiqFrcdzFRKqwazI1NA # Golang Dojo
+                - UCp25X4LzOLaksp5qY0YMUzg # Swiftful Thinking
+                - UCbTw29mcP12YlTt1EpUaVJw # Sean Allen (iOS)
+                - UC8ENHE5xdFSwx71u3fDH5Xw # ThePrimeagen
+                - UCtUYj6As_XFkOooUFnsJbYg # Azure Developers
+            - type: videos
+              title: Tech & business
+              style: horizontal-cards
+              limit: 20
+              cache: 1h
+              channels:
+                - UCG7J20LhUeLl6y_Emi7OJrA # MKBHD
+                - UCCjyq_K1Xwfg8Lndy7lKMpA # TechCrunch
+                - UCcefcZRL2oaA_uBNeo5UOWg # Y Combinator
+                - UCfnyOJc7kgjZyxmvEafMQGQ # TechCabal
+                - UCefREPHnbFxG2QmAW1jVu4g # Citi TV (Ghana)
+                - UCamLstJyCa-t5gfZegxsFMw # Colin and Samir
+            - type: videos
+              title: Learn
+              style: horizontal-cards
+              limit: 20
+              cache: 2h
+              channels:
+                - UC8butISFwT-Wl7EV0hUK0BQ # freeCodeCamp
+                - UC4a-Gbdw7vOaccHmFo40b9g # Khan Academy
+                - UCHnyfMqiRRG1u-2MsSQLbXA # Veritasium
+                - UCAuUUnT6oDeKwE6v1NGQxug # TED
+
+        # TV — newest shows per category, from TMDB (needs TMDB_TOKEN).
+        - type: group
+          widgets:
+            - type: custom-api
+              title: TV · Kids
+              title-url: https://www.themoviedb.org/tv
+              frameless: true
+              cache: 6h
+              options: { genres: "${TV_KIDS_GENRES}", keywords: "" }
+              template: &tmdb-template |
+                {{ $r := newRequest "https://api.themoviedb.org/3/discover/tv"
+                    | withHeader "Authorization" "Bearer ${TMDB_TOKEN}"
+                    | withParameter "with_genres" (.Options.StringOr "genres" "")
+                    | withParameter "with_keywords" (.Options.StringOr "keywords" "")
+                    | withParameter "first_air_date.lte" (now | formatTime "dateonly")
+                    | withParameter "first_air_date.gte" (offsetNow "-2160h" | formatTime "dateonly")
+                    | withParameter "sort_by" "first_air_date.desc"
+                    | withParameter "vote_count.gte" "5"
+                    | withParameter "include_null_first_air_dates" "false"
+                    | getResponse }}
+                {{ if ne $r.Response.StatusCode 200 }}
+                  <div class="widget-content-frame padding-widget"><p class="color-subdue">Set TMDB_TOKEN to see new TV (HTTP {{ $r.Response.StatusCode }}).</p></div>
+                {{ else }}
+                <div class="carousel-container">
+                  <div class="cards-horizontal carousel-items-container">
+                    {{ range $i, $show := $r.JSON.Array "results" }}
+                    {{ if and (lt $i ${TV_LIMIT}) ($show.String "poster_path") }}
+                    <a class="card widget-content-frame df-poster" href="https://www.themoviedb.org/tv/{{ $show.Int "id" }}" target="_blank" rel="noreferrer">
+                      <img src="https://image.tmdb.org/t/p/w342{{ $show.String "poster_path" }}" alt="" loading="lazy">
+                      <div class="padding-inline-widget margin-block-10">
+                        <p class="color-highlight text-truncate">{{ $show.String "name" }}</p>
+                        <p class="size-h6 color-subdue">{{ $show.String "first_air_date" }} · ★ {{ $show.Float "vote_average" | printf "%.1f" }}</p>
+                      </div>
+                    </a>
+                    {{ end }}
+                    {{ end }}
+                  </div>
+                </div>
+                {{ end }}
+            - type: custom-api
+              title: Action
+              frameless: true
+              cache: 6h
+              options: { genres: "${TV_ACTION_GENRES}", keywords: "" }
+              template: *tmdb-template
+            - type: custom-api
+              title: Fashion
+              frameless: true
+              cache: 6h
+              options: { genres: "", keywords: "${TV_FASHION_KEYWORDS}" }
+              template: *tmdb-template
+            - type: custom-api
+              title: Christian
+              frameless: true
+              cache: 6h
+              options: { genres: "", keywords: "${TV_CHRISTIAN_KEYWORDS}" }
+              template: *tmdb-template
+
+    # ── Right: markets, scripture, events, media ───────────────────────
+    - size: small
+      widgets:
+        - type: group
+          widgets:
+            - type: custom-api
+              title: GSE
+              title-url: https://gse.com.gh
+              cache: 1s
+              url: http://127.0.0.1:7801/markets/gse
+              options: { symbols: "${GSE_SYMBOLS}" }
+              template: |
+                <div class="df-home-snapshot" data-df-snapshot="gse" data-df-symbols="${GSE_SYMBOLS}">
+                {{ if .JSON.String "notice" }}<p class="color-subdue">{{ .JSON.String "notice" }}</p>{{ end }}
+                {{ if .JSON.Bool "stale" }}<p class="color-subdue">Stale · showing previous quotes.</p>{{ end }}
+                {{ if .JSON.Exists "measuredAt" }}<p class="size-h6 color-subdue">Snapshot {{ .JSON.String "measuredAt" | parseTime "rfc3339" | formatTime "Jan 2, 15:04 MST" }}</p>{{ end }}
+                {{ $want := concat "," (.Options.StringOr "symbols" "") "," }}
+                <ul class="list list-gap-10">
+                {{ range .JSON.Array "items" }}
+                  {{ $sym := .String "name" }}
+                  {{ if findMatch (concat "," $sym ",") $want }}
+                  {{ $chg := .Float "change" }}
+                  {{ $pct := 0.0 }}{{ if gt (sub (.Float "price") $chg) 0.0 }}{{ $pct = mul (div $chg (sub (.Float "price") $chg)) 100 }}{{ end }}
+                  <li class="df-quote">
+                    <a class="color-highlight size-h4" href="https://dev.kwayisi.org/apis/gse/equities/{{ $sym }}" target="_blank" rel="noreferrer">{{ $sym }}</a>
+                    <span class="df-quote-vol size-h6 color-subdue">vol {{ .Int "volume" | formatApproxNumber }}</span>
+                    <span class="df-quote-price">GH₵ {{ .Float "price" | printf "%.2f" }}</span>
+                    <span class="df-quote-chg {{ if gt $chg 0.0 }}color-positive{{ else if lt $chg 0.0 }}color-negative{{ else }}color-subdue{{ end }}">{{ if gt $chg 0.0 }}+{{ end }}{{ $pct | printf "%.2f" }}%</span>
+                  </li>
+                  {{ end }}
+                {{ end }}
+                </ul>
+                <p class="size-h6 color-subdue margin-top-10">Delayed · source kwayisi.org</p>
+                <p class="df-home-refresh-status size-h6 color-subdue" role="status"></p>
+                </div>
+            - type: markets
+              title: Global
+              cache: 15m
+              markets:
+                - { symbol: SPY, name: S&P 500 }
+                - { symbol: QQQ, name: Nasdaq 100 }
+                - { symbol: BTC-USD, name: Bitcoin }
+                - { symbol: GHS=X, name: USD → GHS }
+
+        - type: custom-api
+          title: Scripture of the day
+          title-url: https://www.bible.com/verse-of-the-day
+          cache: 6h
+          url: https://beta.ourmanna.com/api/v1/get?format=json&order=daily
+          template: |
+            <p class="size-h4 color-paragraph df-verse">“{{ .JSON.String "verse.details.text" }}”</p>
+            <p class="size-h5 color-highlight margin-top-10">{{ .JSON.String "verse.details.reference" }} <span class="color-subdue">· {{ .JSON.String "verse.details.version" }}</span></p>
+
+        - type: custom-api
+          title: Upcoming events
+          cache: 30m
+          url: http://127.0.0.1:7801/events/public?days=60&limit=12
+          template: *events-template
+
+        - type: bookmarks
+          title: Media
+          groups:
+            - links:
+                - { title: Stremio, url: "${SVC_STREMIO_URL}", icon: "si:stremio" }
+                - { title: YouTube, url: "${SVC_YOUTUBE_URL}", icon: "di:youtube" }
+                - { title: Spotify, url: "${SVC_SPOTIFY_URL}", icon: "di:spotify" }
+                - { title: Audiomack, url: "${SVC_AUDIOMACK_URL}", icon: "si:audiomack" }

@@ -1,0 +1,415 @@
+[
+  {
+    "adapter": "redis",
+    "name": "malformed",
+    "want": "unknown",
+    "body": "{broken",
+    "product": ""
+  },
+  {
+    "adapter": "redis",
+    "name": "missing",
+    "want": "unknown",
+    "body": "{}",
+    "product": ""
+  },
+  {
+    "adapter": "firebase",
+    "name": "malformed",
+    "want": "unknown",
+    "body": "{broken",
+    "product": ""
+  },
+  {
+    "adapter": "firebase",
+    "name": "missing",
+    "want": "unknown",
+    "body": "{}",
+    "product": ""
+  },
+  {
+    "adapter": "astra",
+    "name": "malformed",
+    "want": "unknown",
+    "body": "<html>not a status page</html>",
+    "product": ""
+  },
+  {
+    "adapter": "astra",
+    "name": "missing",
+    "want": "unknown",
+    "body": "<div>Operational</div><script>current status operational</script>",
+    "product": ""
+  },
+  {
+    "adapter": "azure",
+    "name": "malformed",
+    "want": "unknown",
+    "body": "<html>not a status page</html>",
+    "product": ""
+  },
+  {
+    "adapter": "azure",
+    "name": "missing",
+    "want": "unknown",
+    "body": "<div>Operational</div><script>current status operational</script>",
+    "product": ""
+  },
+  {
+    "adapter": "filen",
+    "name": "malformed",
+    "want": "unknown",
+    "body": "<html>not a status page</html>",
+    "product": ""
+  },
+  {
+    "adapter": "filen",
+    "name": "missing",
+    "want": "unknown",
+    "body": "<div>Operational</div><script>current status operational</script>",
+    "product": ""
+  },
+  {
+    "adapter": "bitwarden",
+    "name": "malformed",
+    "want": "unknown",
+    "body": "<html>not a status page</html>",
+    "product": ""
+  },
+  {
+    "adapter": "bitwarden",
+    "name": "missing",
+    "want": "unknown",
+    "body": "<div>Operational</div><script>current status operational</script>",
+    "product": ""
+  },
+  {
+    "adapter": "zoho",
+    "name": "malformed",
+    "want": "unknown",
+    "body": "<html>not a status page</html>",
+    "product": ""
+  },
+  {
+    "adapter": "zoho",
+    "name": "missing",
+    "want": "unknown",
+    "body": "<div>Operational</div><script>current status operational</script>",
+    "product": ""
+  },
+  {
+    "adapter": "redis",
+    "name": "operational",
+    "want": "ok",
+    "body": "{\"components\": [{\"name\": \"Console\"}], \"conditions\": {\"Degraded\": \"DEGRADED\", \"Unavailable\": \"OFFLINE\", \"Operational\": \"OPERATIONAL\"}, \"incidents\": []}",
+    "product": ""
+  },
+  {
+    "adapter": "redis",
+    "name": "degraded",
+    "want": "minor",
+    "body": "{\"components\": [{\"name\": \"Console\"}], \"conditions\": {\"Degraded\": \"DEGRADED\", \"Unavailable\": \"OFFLINE\", \"Operational\": \"OPERATIONAL\"}, \"incidents\": [{\"title\": \"Console incident\", \"timestamps\": {\"started\": \"2026-10-08T00:00:00Z\"}, \"componentConditions\": {\"Console\": \"Degraded\"}}]}",
+    "product": ""
+  },
+  {
+    "adapter": "redis",
+    "name": "outage",
+    "want": "major",
+    "body": "{\"components\": [{\"name\": \"Console\"}], \"conditions\": {\"Degraded\": \"DEGRADED\", \"Unavailable\": \"OFFLINE\", \"Operational\": \"OPERATIONAL\"}, \"incidents\": [{\"title\": \"Console incident\", \"timestamps\": {\"started\": \"2026-10-08T00:00:00Z\"}, \"componentConditions\": {\"Console\": \"Unavailable\"}}]}",
+    "product": ""
+  },
+  {
+    "adapter": "redis",
+    "name": "unknown condition",
+    "want": "unknown",
+    "body": "{\"components\": [{\"name\": \"Console\"}], \"conditions\": {\"Degraded\": \"DEGRADED\", \"Unavailable\": \"OFFLINE\", \"Operational\": \"OPERATIONAL\"}, \"incidents\": [{\"title\": \"Console incident\", \"timestamps\": {\"started\": \"2026-10-08T00:00:00Z\"}, \"componentConditions\": {\"Console\": \"Mystery\"}}]}",
+    "product": ""
+  },
+  {
+    "adapter": "redis",
+    "name": "resolved",
+    "want": "ok",
+    "body": "{\"components\": [{\"name\": \"Console\"}], \"conditions\": {\"Degraded\": \"DEGRADED\", \"Unavailable\": \"OFFLINE\", \"Operational\": \"OPERATIONAL\"}, \"incidents\": [{\"title\": \"Maintenance\", \"severitySlug\": \"MAINTENANCE\", \"timestamps\": {\"started\": \"2026-10-08T00:00:00Z\", \"resolved\": \"2026-10-08T01:00:00Z\"}, \"components\": [{\"name\": \"Console\", \"condition\": \"Degraded\"}]}]}",
+    "product": ""
+  },
+  {
+    "adapter": "redis",
+    "name": "future maintenance",
+    "want": "ok",
+    "body": "{\"components\": [{\"name\": \"Console\"}], \"conditions\": {\"Degraded\": \"DEGRADED\", \"Unavailable\": \"OFFLINE\", \"Operational\": \"OPERATIONAL\"}, \"incidents\": [{\"title\": \"Maintenance\", \"severitySlug\": \"MAINTENANCE\", \"timestamps\": {\"started\": \"2026-10-10T00:00:00Z\"}, \"components\": [{\"name\": \"Console\", \"condition\": \"Degraded\"}]}]}",
+    "product": ""
+  },
+  {
+    "adapter": "redis",
+    "name": "maintenance",
+    "want": "minor",
+    "body": "{\"components\": [{\"name\": \"Console\"}], \"conditions\": {\"Degraded\": \"DEGRADED\", \"Unavailable\": \"OFFLINE\", \"Operational\": \"OPERATIONAL\"}, \"incidents\": [{\"title\": \"Maintenance\", \"severitySlug\": \"MAINTENANCE\", \"timestamps\": {\"started\": \"2026-10-08T00:00:00Z\"}, \"components\": [{\"name\": \"Console\", \"condition\": \"Degraded\"}]}]}",
+    "product": ""
+  },
+  {
+    "adapter": "redis",
+    "name": "component outage",
+    "want": "major",
+    "body": "{\"components\": [{\"name\": \"Console\", \"condition\": \"Unavailable\"}], \"conditions\": {\"Degraded\": \"DEGRADED\", \"Unavailable\": \"OFFLINE\", \"Operational\": \"OPERATIONAL\"}, \"incidents\": []}",
+    "product": ""
+  },
+  {
+    "adapter": "firebase",
+    "name": "degraded",
+    "want": "minor",
+    "body": "[{\"begin\": \"2026-10-08T00:00:00Z\", \"external_desc\": \"Hosting incident\", \"status_impact\": \"SERVICE_DISRUPTION\", \"service_key\": \"hosting\"}]",
+    "product": ""
+  },
+  {
+    "adapter": "firebase",
+    "name": "degraded FCM",
+    "want": "ok",
+    "body": "[{\"begin\": \"2026-10-08T00:00:00Z\", \"external_desc\": \"Hosting incident\", \"status_impact\": \"SERVICE_DISRUPTION\", \"service_key\": \"hosting\"}]",
+    "product": "K2T198LhzrR5kLU8hmkk"
+  },
+  {
+    "adapter": "firebase",
+    "name": "outage",
+    "want": "major",
+    "body": "[{\"begin\": \"2026-10-08T00:00:00Z\", \"external_desc\": \"Hosting incident\", \"status_impact\": \"SERVICE_OUTAGE\", \"service_key\": \"hosting\"}]",
+    "product": ""
+  },
+  {
+    "adapter": "firebase",
+    "name": "outage FCM",
+    "want": "ok",
+    "body": "[{\"begin\": \"2026-10-08T00:00:00Z\", \"external_desc\": \"Hosting incident\", \"status_impact\": \"SERVICE_OUTAGE\", \"service_key\": \"hosting\"}]",
+    "product": "K2T198LhzrR5kLU8hmkk"
+  },
+  {
+    "adapter": "firebase",
+    "name": "resolved",
+    "want": "ok",
+    "body": "[{\"begin\": \"2026-10-08T00:00:00Z\", \"external_desc\": \"Hosting incident\", \"status_impact\": \"SERVICE_DISRUPTION\", \"service_key\": \"hosting\", \"end\": \"2026-10-08T01:00:00Z\"}]",
+    "product": ""
+  },
+  {
+    "adapter": "firebase",
+    "name": "resolved FCM",
+    "want": "ok",
+    "body": "[{\"begin\": \"2026-10-08T00:00:00Z\", \"external_desc\": \"Hosting incident\", \"status_impact\": \"SERVICE_DISRUPTION\", \"service_key\": \"hosting\", \"end\": \"2026-10-08T01:00:00Z\"}]",
+    "product": "K2T198LhzrR5kLU8hmkk"
+  },
+  {
+    "adapter": "firebase",
+    "name": "available update",
+    "want": "ok",
+    "body": "[{\"begin\": \"2026-10-08T00:00:00Z\", \"external_desc\": \"Hosting incident\", \"status_impact\": \"SERVICE_DISRUPTION\", \"service_key\": \"hosting\", \"most_recent_update\": {\"status\": \"AVAILABLE\"}}]",
+    "product": ""
+  },
+  {
+    "adapter": "firebase",
+    "name": "available update FCM",
+    "want": "ok",
+    "body": "[{\"begin\": \"2026-10-08T00:00:00Z\", \"external_desc\": \"Hosting incident\", \"status_impact\": \"SERVICE_DISRUPTION\", \"service_key\": \"hosting\", \"most_recent_update\": {\"status\": \"AVAILABLE\"}}]",
+    "product": "K2T198LhzrR5kLU8hmkk"
+  },
+  {
+    "adapter": "firebase",
+    "name": "future",
+    "want": "ok",
+    "body": "[{\"begin\": \"2026-10-10T00:00:00Z\", \"external_desc\": \"Hosting incident\", \"status_impact\": \"SERVICE_DISRUPTION\", \"service_key\": \"hosting\"}]",
+    "product": ""
+  },
+  {
+    "adapter": "firebase",
+    "name": "future FCM",
+    "want": "ok",
+    "body": "[{\"begin\": \"2026-10-10T00:00:00Z\", \"external_desc\": \"Hosting incident\", \"status_impact\": \"SERVICE_DISRUPTION\", \"service_key\": \"hosting\"}]",
+    "product": "K2T198LhzrR5kLU8hmkk"
+  },
+  {
+    "adapter": "firebase",
+    "name": "unknown impact",
+    "want": "unknown",
+    "body": "[{\"begin\": \"2026-10-08T00:00:00Z\", \"external_desc\": \"Hosting incident\", \"status_impact\": \"MYSTERY\", \"service_key\": \"hosting\"}]",
+    "product": ""
+  },
+  {
+    "adapter": "firebase",
+    "name": "unknown impact FCM",
+    "want": "ok",
+    "body": "[{\"begin\": \"2026-10-08T00:00:00Z\", \"external_desc\": \"Hosting incident\", \"status_impact\": \"MYSTERY\", \"service_key\": \"hosting\"}]",
+    "product": "K2T198LhzrR5kLU8hmkk"
+  },
+  {
+    "adapter": "firebase",
+    "name": "operational",
+    "want": "ok",
+    "body": "[]",
+    "product": ""
+  },
+  {
+    "adapter": "firebase",
+    "name": "FCM outage",
+    "want": "major",
+    "body": "[{\"begin\": \"2026-10-08T00:00:00Z\", \"external_desc\": \"FCM outage\", \"status_impact\": \"SERVICE_OUTAGE\", \"service_key\": \"multiple\", \"affected_products\": [{\"id\": \"K2T198LhzrR5kLU8hmkk\"}]}]",
+    "product": "K2T198LhzrR5kLU8hmkk"
+  },
+  {
+    "adapter": "firebase",
+    "name": "FCM missing products",
+    "want": "unknown",
+    "body": "[{\"begin\": \"2026-10-08T00:00:00Z\", \"status_impact\": \"SERVICE_DISRUPTION\"}]",
+    "product": "K2T198LhzrR5kLU8hmkk"
+  },
+  {
+    "adapter": "astra",
+    "name": "operational",
+    "want": "ok",
+    "body": "<div class=\"page-status status-none\"><h2>Current operational</h2></div><section class=\"history\"><p>Operational</p><p>Resolved outage</p></section><template><aside class=\"state-bar operational\">Operating Normally</aside><div class=\"section-status-badge\">Operational</div></template><script>All Systems Operational</script>",
+    "product": ""
+  },
+  {
+    "adapter": "astra",
+    "name": "degraded",
+    "want": "minor",
+    "body": "<div class=\"page-status status-minor\"><h2>Current degraded</h2></div><section class=\"history\"><p>Operational</p><p>Resolved outage</p></section><template><aside class=\"state-bar operational\">Operating Normally</aside><div class=\"section-status-badge\">Operational</div></template><script>All Systems Operational</script>",
+    "product": ""
+  },
+  {
+    "adapter": "astra",
+    "name": "outage",
+    "want": "major",
+    "body": "<div class=\"page-status status-major\"><h2>Current outage</h2></div><section class=\"history\"><p>Operational</p><p>Resolved outage</p></section><template><aside class=\"state-bar operational\">Operating Normally</aside><div class=\"section-status-badge\">Operational</div></template><script>All Systems Operational</script>",
+    "product": ""
+  },
+  {
+    "adapter": "astra",
+    "name": "maintenance",
+    "want": "minor",
+    "body": "<div class=\"page-status status-maintenance\"><h2>Current maintenance</h2></div><section class=\"history\"><p>Operational</p><p>Resolved outage</p></section><template><aside class=\"state-bar operational\">Operating Normally</aside><div class=\"section-status-badge\">Operational</div></template><script>All Systems Operational</script>",
+    "product": ""
+  },
+  {
+    "adapter": "bitwarden",
+    "name": "operational",
+    "want": "ok",
+    "body": "<aside class=\"operational state-bar\"><span class=\"status\">Current operational</span></aside><section class=\"history\"><p>Operational</p><p>Resolved outage</p></section><template><aside class=\"state-bar operational\">Operating Normally</aside><div class=\"section-status-badge\">Operational</div></template><script>All Systems Operational</script>",
+    "product": ""
+  },
+  {
+    "adapter": "bitwarden",
+    "name": "degraded",
+    "want": "minor",
+    "body": "<aside class=\"degraded state-bar\"><span class=\"status\">Current degraded</span></aside><section class=\"history\"><p>Operational</p><p>Resolved outage</p></section><template><aside class=\"state-bar operational\">Operating Normally</aside><div class=\"section-status-badge\">Operational</div></template><script>All Systems Operational</script>",
+    "product": ""
+  },
+  {
+    "adapter": "bitwarden",
+    "name": "outage",
+    "want": "major",
+    "body": "<aside class=\"outage state-bar\"><span class=\"status\">Current outage</span></aside><section class=\"history\"><p>Operational</p><p>Resolved outage</p></section><template><aside class=\"state-bar operational\">Operating Normally</aside><div class=\"section-status-badge\">Operational</div></template><script>All Systems Operational</script>",
+    "product": ""
+  },
+  {
+    "adapter": "bitwarden",
+    "name": "maintenance",
+    "want": "minor",
+    "body": "<aside class=\"maintenance state-bar\"><span class=\"status\">Current maintenance</span></aside><section class=\"history\"><p>Operational</p><p>Resolved outage</p></section><template><aside class=\"state-bar operational\">Operating Normally</aside><div class=\"section-status-badge\">Operational</div></template><script>All Systems Operational</script>",
+    "product": ""
+  },
+  {
+    "adapter": "filen",
+    "name": "operational",
+    "want": "ok",
+    "body": "<div data-url=\"https://status.filen.io/overview\"><h1>All services are online</h1></div><div class=\"section-status-badge\">operational</div><section class=\"history\"><p>Operational</p><p>Resolved outage</p></section><template><aside class=\"state-bar operational\">Operating Normally</aside><div class=\"section-status-badge\">Operational</div></template><script>All Systems Operational</script>",
+    "product": ""
+  },
+  {
+    "adapter": "filen",
+    "name": "degraded",
+    "want": "minor",
+    "body": "<div data-url=\"https://status.filen.io/overview\"><h1>Some services are degraded</h1></div><div class=\"section-status-badge\">degraded</div><section class=\"history\"><p>Operational</p><p>Resolved outage</p></section><template><aside class=\"state-bar operational\">Operating Normally</aside><div class=\"section-status-badge\">Operational</div></template><script>All Systems Operational</script>",
+    "product": ""
+  },
+  {
+    "adapter": "filen",
+    "name": "outage",
+    "want": "major",
+    "body": "<div data-url=\"https://status.filen.io/overview\"><h1>Some services are offline</h1></div><div class=\"section-status-badge\">outage</div><section class=\"history\"><p>Operational</p><p>Resolved outage</p></section><template><aside class=\"state-bar operational\">Operating Normally</aside><div class=\"section-status-badge\">Operational</div></template><script>All Systems Operational</script>",
+    "product": ""
+  },
+  {
+    "adapter": "filen",
+    "name": "maintenance",
+    "want": "minor",
+    "body": "<div data-url=\"https://status.filen.io/overview\"><h1>Under maintenance</h1></div><div class=\"section-status-badge\">maintenance</div><section class=\"history\"><p>Operational</p><p>Resolved outage</p></section><template><aside class=\"state-bar operational\">Operating Normally</aside><div class=\"section-status-badge\">Operational</div></template><script>All Systems Operational</script>",
+    "product": ""
+  },
+  {
+    "adapter": "filen",
+    "name": "banner cannot hide service outage",
+    "want": "major",
+    "body": "<div data-url=\"https://status.filen.io/overview\"><h1>All services are online</h1></div><div class=\"section-status-badge\"><svg aria-label=\"Unavailable\"></svg>Unavailable</div>",
+    "product": ""
+  },
+  {
+    "adapter": "zoho",
+    "name": "operational",
+    "want": "ok",
+    "body": "<div class=\"widget-list-item non-group\" data-id=\"s_mail\" aria-label=\"Zoho Mail\"><span class=\"status-icon icon-status-operational\"></span></div><div class=\"widget-list-item non-group\" data-id=\"s_imap\" aria-label=\"Zoho Mail-IMAP\"><span class=\"status-icon icon-status-operational\"></span></div><div class=\"widget-list-item non-group\" data-id=\"s_crm\" aria-label=\"Zoho CRM\"><span class=\"status-icon icon-status-major-outage\"></span></div><table><tr class=\"sp-status-history__component-row\" aria-label=\"Zoho Mail\"><td>operational</td></tr></table>",
+    "product": ""
+  },
+  {
+    "adapter": "zoho",
+    "name": "degraded",
+    "want": "minor",
+    "body": "<div class=\"widget-list-item non-group\" data-id=\"s_mail\" aria-label=\"Zoho Mail\"><span class=\"status-icon icon-status-degraded-performance\"></span></div><div class=\"widget-list-item non-group\" data-id=\"s_imap\" aria-label=\"Zoho Mail-IMAP\"><span class=\"status-icon icon-status-operational\"></span></div><div class=\"widget-list-item non-group\" data-id=\"s_crm\" aria-label=\"Zoho CRM\"><span class=\"status-icon icon-status-major-outage\"></span></div><table><tr class=\"sp-status-history__component-row\" aria-label=\"Zoho Mail\"><td>operational</td></tr></table>",
+    "product": ""
+  },
+  {
+    "adapter": "zoho",
+    "name": "outage",
+    "want": "major",
+    "body": "<div class=\"widget-list-item non-group\" data-id=\"s_mail\" aria-label=\"Zoho Mail\"><span class=\"status-icon icon-status-major-outage\"></span></div><div class=\"widget-list-item non-group\" data-id=\"s_imap\" aria-label=\"Zoho Mail-IMAP\"><span class=\"status-icon icon-status-operational\"></span></div><div class=\"widget-list-item non-group\" data-id=\"s_crm\" aria-label=\"Zoho CRM\"><span class=\"status-icon icon-status-major-outage\"></span></div><table><tr class=\"sp-status-history__component-row\" aria-label=\"Zoho Mail\"><td>operational</td></tr></table>",
+    "product": ""
+  },
+  {
+    "adapter": "zoho",
+    "name": "maintenance",
+    "want": "minor",
+    "body": "<div class=\"widget-list-item non-group\" data-id=\"s_mail\" aria-label=\"Zoho Mail\"><span class=\"status-icon icon-status-maintenance\"></span></div><div class=\"widget-list-item non-group\" data-id=\"s_imap\" aria-label=\"Zoho Mail-IMAP\"><span class=\"status-icon icon-status-operational\"></span></div><div class=\"widget-list-item non-group\" data-id=\"s_crm\" aria-label=\"Zoho CRM\"><span class=\"status-icon icon-status-major-outage\"></span></div><table><tr class=\"sp-status-history__component-row\" aria-label=\"Zoho Mail\"><td>operational</td></tr></table>",
+    "product": ""
+  },
+  {
+    "adapter": "zoho",
+    "name": "missing state",
+    "want": "unknown",
+    "body": "<div class=\"widget-list-item non-group\" data-id=\"s_mail\" aria-label=\"Zoho Mail\"><span class=\"status-icon icon-status-mystery\"></span></div><div class=\"widget-list-item non-group\" data-id=\"s_imap\" aria-label=\"Zoho Mail-IMAP\"><span class=\"status-icon icon-status-operational\"></span></div><div class=\"widget-list-item non-group\" data-id=\"s_crm\" aria-label=\"Zoho CRM\"><span class=\"status-icon icon-status-major-outage\"></span></div><table><tr class=\"sp-status-history__component-row\" aria-label=\"Zoho Mail\"><td>operational</td></tr></table>",
+    "product": ""
+  },
+  {
+    "adapter": "azure",
+    "name": "no events",
+    "want": "ok",
+    "body": "<table data-zone-name=\"current-impact\"><tbody><tr class=\"current-incident\"><td class=\"bg-green\">There are currently no active events. Use Azure Service Health.</td></tr></tbody></table><div class=\"history\">There are currently no active events.</div><table data-zone-name=\"americas\"><tr><td>Operational</td></tr></table>",
+    "product": ""
+  },
+  {
+    "adapter": "azure",
+    "name": "degraded",
+    "want": "minor",
+    "body": "<table data-zone-name=\"current-impact\"><tbody><tr class=\"current-incident\"><td class=\"bg-orange\">Current network latency</td></tr></tbody></table><div class=\"history\">There are currently no active events.</div><table data-zone-name=\"americas\"><tr><td>Operational</td></tr></table>",
+    "product": ""
+  },
+  {
+    "adapter": "azure",
+    "name": "outage",
+    "want": "major",
+    "body": "<table data-zone-name=\"current-impact\"><tbody><tr class=\"current-incident\"><td class=\"bg-red\">Current service outage</td></tr></tbody></table><div class=\"history\">There are currently no active events.</div><table data-zone-name=\"americas\"><tr><td>Operational</td></tr></table>",
+    "product": ""
+  },
+  {
+    "adapter": "azure",
+    "name": "historical no event message",
+    "want": "unknown",
+    "body": "<div class=\"history\">There are currently no active events.</div>",
+    "product": ""
+  }
+]

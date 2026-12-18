@@ -1,0 +1,107 @@
+# Media stack — for an always-on VM (Oracle Always Free ARM, Hetzner, …). NOT deployable on
+# Render/Modal/Koyeb free tiers (no disk, no long-running torrents). See media/README.md.
+# Untested until a VM exists. `docker compose config` validates the file.
+#
+# Dragonfly links to these through SVC_JELLYFIN_URL / SVC_NAVIDROME_URL / … and, when Dragonfly
+# itself runs on the same VM, the glance.* labels feed Glance's docker-containers widget.
+
+name: dragonfly-media
+
+x-common: &common
+  restart: unless-stopped
+  environment: &env
+    PUID: "1000"
+    PGID: "1000"
+    TZ: Africa/Accra
+
+services:
+  jellyfin:
+    <<: *common
+    image: jellyfin/jellyfin:latest
+    ports: ["8096:8096"]
+    volumes:
+      - jellyfin-config:/config
+      - jellyfin-cache:/cache
+      - media:/media:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8096/health"]
+      interval: 1m
+    labels:
+      glance.name: Jellyfin
+      glance.icon: di:jellyfin
+      glance.url: ${SVC_JELLYFIN_URL:-http://localhost:8096}
+      glance.description: Movies & shows
+      glance.id: jellyfin
+
+  navidrome:
+    <<: *common
+    image: deluan/navidrome:latest
+    ports: ["4533:4533"]
+    environment:
+      <<: *env
+      ND_SCANSCHEDULE: 1h
+      ND_LOGLEVEL: info
+      ND_BASEURL: ""
+    volumes:
+      - navidrome-data:/data
+      - media:/music:ro
+    labels:
+      glance.name: Navidrome
+      glance.icon: di:navidrome
+      glance.url: ${SVC_NAVIDROME_URL:-http://localhost:4533}
+      glance.description: Music
+
+  qbittorrent:
+    <<: *common
+    image: lscr.io/linuxserver/qbittorrent:latest
+    ports: ["8080:8080", "6881:6881", "6881:6881/udp"]
+    environment:
+      <<: *env
+      WEBUI_PORT: "8080"
+    volumes:
+      - qbit-config:/config
+      - media:/downloads          # qBittorrent → Settings → Downloads → "Download in sequential order"
+    labels:
+      glance.name: qBittorrent
+      glance.icon: di:qbittorrent
+      glance.url: ${SVC_QBITTORRENT_URL:-http://localhost:8080}
+      glance.description: Downloads (sequential = watch while it fetches)
+      glance.parent: jellyfin
+
+  torrserver:
+    <<: *common
+    image: ghcr.io/yourok/torrserver:latest
+    ports: ["8090:8090"]
+    volumes:
+      - torrserver-data:/opt/ts/config
+    labels:
+      glance.name: TorrServer
+      glance.icon: mdi:play-network
+      glance.url: ${SVC_TORRSERVER_URL:-http://localhost:8090}
+      glance.description: Stream a magnet as HTTP
+      glance.parent: jellyfin
+
+  jellyseerr:
+    <<: *common
+    image: fallenbagel/jellyseerr:latest
+    ports: ["5055:5055"]
+    environment:
+      <<: *env
+      LOG_LEVEL: info
+    volumes:
+      - jellyseerr-config:/app/config
+    labels:
+      glance.name: Jellyseerr
+      glance.icon: di:jellyseerr
+      glance.url: ${SVC_JELLYSEERR_URL:-http://localhost:5055}
+      glance.description: Search & one-click request
+      glance.parent: jellyfin
+
+volumes:
+  media:
+  jellyfin-config:
+  jellyfin-cache:
+  navidrome-data:
+  qbit-config:
+  torrserver-data:
+  jellyseerr-config:

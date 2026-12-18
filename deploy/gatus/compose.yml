@@ -1,0 +1,54 @@
+name: dragonfly-monitoring
+
+services:
+  check-generator:
+    build:
+      context: ../..
+      target: check-generator
+    image: dragonfly-check-generator:local
+    env_file:
+      - ../../config/defaults.env
+      - path: ../../.env
+        required: false
+        format: raw
+    volumes:
+      - checks:/generated
+      - ../../config/monitoring.json:/app/config/monitoring.json:ro
+      - ../../config/gatus.yml:/app/config/gatus.yml:ro
+      - ./standalone.yml:/app/config/gatus-runtime.yml:ro
+    cpus: 0.25
+    mem_limit: 64m
+    restart: "no"
+
+  gatus:
+    image: twinproduction/gatus:v5.37.0
+    depends_on:
+      check-generator:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:8882:8080"
+    env_file:
+      - ../../config/defaults.env
+      - path: ../../.env
+        required: false
+        format: raw
+    environment:
+      GATUS_CONFIG_PATH: /config
+    volumes:
+      # Prevent Docker copying the image's example checks into this shared volume.
+      - type: volume
+        source: checks
+        target: /config
+        read_only: true
+        volume:
+          nocopy: true
+      - data:/data
+    cpus: 0.5
+    mem_limit: 256m
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+volumes:
+  checks:
+  data:
+    name: dragonfly-monitoring-data

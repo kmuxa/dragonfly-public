@@ -1,0 +1,80 @@
+- name: Third Parties
+  slug: services
+  width: wide
+  head-widgets:
+    - $include: ../widgets/service-search.yml
+
+  columns:
+    - size: full
+      widgets:
+        - type: html
+          hide-header: true
+          source: <p class="df-refresh-status size-h6 color-negative" role="status"></p>
+
+        - type: custom-api
+          title: Dev
+          cache: 5m
+          url: http://127.0.0.1:7801/status
+          options: { section: dev }
+          template: &providers-template |
+            {{ define "df-service-row" }}
+            <div class="df-row">
+              <img class="df-row-icon {{ if findMatch "simple-icons|@mdi" (.String "iconUrl") }}df-row-icon-flat{{ end }}" src="{{ .String "iconUrl" }}" alt="" loading="lazy">
+              <div class="df-row-body">
+                <p class="color-highlight">{{ .String "label" }}</p>
+                <p class="size-h6">
+                  {{ $state := .String "state" }}
+                  {{ if eq $state "ok" }}🟢 OK{{ else if eq $state "minor" }}🟡 Degraded{{ else if or (eq $state "major") (eq $state "down") }}🔴 Error{{ else }}⚪ Unknown{{ end }}
+                  · {{ if .Bool "latencyAvailable" }}{{ .Int "latencyMs" }} ms{{ else }}—{{ end }}
+                </p>
+                {{ if eq (.String "measurementSource") "unconfigured" }}
+                <details class="size-h6 color-subdue"><summary>Not configured · setup</summary><p>{{ .String "description" }}</p></details>
+                {{ else }}<p class="size-h6 color-subdue">{{ .String "description" }}</p>{{ end }}
+                <p class="size-h6 color-subdue">{{ .String "measurementSource" }}{{ if .String "measurementUrl" }} · <a href="{{ .String "measurementUrl" }}" target="_blank" rel="noreferrer">Source</a>{{ end }}{{ if .Exists "measuredAt" }} · Last checked <span class="df-measurement-time" title="{{ .String "measuredAt" }}" {{ .String "measuredAt" | parseTime "rfc3339" | toRelativeTime }}></span>{{ if not (.Bool "fresh") }} · <strong>Stale</strong>{{ end }}{{ else if ne (.String "measurementSource") "unconfigured" }} · Awaiting first check{{ end }}</p>
+              </div>
+              <div class="df-row-links size-h6">
+                {{ if .String "signin" }}<a href="{{ .String "signin" }}" target="_blank" rel="noreferrer">Open</a>{{ else }}<span aria-disabled="true">Open</span>{{ end }}
+                {{ if .String "status" }}<a href="{{ .String "status" }}" target="_blank" rel="noreferrer">{{ .String "statusLabel" }}</a>{{ else }}<span aria-disabled="true">Status</span>{{ end }}
+              </div>
+            </div>
+            {{ end }}
+            {{ if ne .Response.StatusCode 200 }}
+            <p class="color-subdue">Provider monitoring is unavailable.</p>
+            {{ else }}
+            <div class="df-provider-section">
+            <p class="size-h6 color-subdue margin-bottom-10">Provider reports and labelled HTTP reachability checks · cached for five minutes. Latency measures the check request.</p>
+            {{ $section := .Options.StringOr "section" "dev" }}
+            <div class="df-monitor-columns">
+            {{ range $category := .JSON.Array "services" | unique "category" }}
+            {{ $dev := or (eq ($category.String "category") "Hosting & Compute") (eq ($category.String "category") "Databases") }}
+            {{ if or (and (eq $section "dev") $dev) (and (eq $section "general") (not $dev)) }}
+              <section class="{{ if or (eq ($category.String "category") "Hosting & Compute") (eq ($category.String "category") "Databases") }}df-provider-wide{{ end }}">
+                <h3 class="size-h4 color-highlight margin-bottom-10">{{ $category.String "category" }}</h3>
+                <ul class="list list-gap-14 list-with-separator {{ if or (eq ($category.String "category") "Hosting & Compute") (eq ($category.String "category") "Databases") }}df-service-grid{{ end }}">
+                {{ range $.JSON.Array "services" }}{{ if eq (.String "category") ($category.String "category") }}
+                  <li id="df-provider-{{ .String "name" }}" data-df-search data-name="{{ .String "label" }}" data-context="Third Parties · {{ $section }} · {{ .String "category" }}">{{ template "df-service-row" . }}</li>
+                {{ end }}{{ end }}
+                </ul>
+              </section>
+            {{ end }}{{ end }}
+            </div>
+            {{ if eq (len (.JSON.Array "services")) 0 }}<p class="color-subdue">No providers configured.</p>{{ end }}
+            </div>
+            {{ end }}
+
+        - type: custom-api
+          title: General
+          cache: 5m
+          url: http://127.0.0.1:7801/status
+          options: { section: general }
+          template: *providers-template
+
+        - type: bookmarks
+          title: Media
+          groups:
+            - links:
+                - { title: Stremio, url: "${SVC_STREMIO_URL}", icon: "si:stremio", description: "Phone app · web" }
+                - { title: AIOStreams, url: "${SVC_AIOSTREAMS_URL}", icon: "mdi:layers-triple", description: "Stremio sources" }
+                - { title: Jellyfin, url: "${SVC_JELLYFIN_URL}", icon: "di:jellyfin", description: "needs a server" }
+                - { title: Navidrome, url: "${SVC_NAVIDROME_URL}", icon: "di:navidrome", description: "needs a server" }
+                - { title: Audiomack, url: "${SVC_AUDIOMACK_URL}", icon: "si:audiomack" }

@@ -1,0 +1,12 @@
+- type: html
+  hide-header: true
+  source: |
+    <div class="df-search">
+      <label class="size-h6 color-highlight" for="df-service-query">Search dashboard content</label>
+      <input id="df-service-query" type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="df-service-results" aria-describedby="df-service-search-status" autocomplete="off" placeholder="Find articles, videos, tasks, events or services…">
+      <div class="df-search-panel" hidden>
+        <p id="df-service-search-status" class="size-h6 color-subdue" role="status" aria-live="polite"></p>
+        <button class="df-search-retry df-action size-h6" type="button" hidden>Retry unavailable pages</button>
+        <ul id="df-service-results" role="listbox" aria-label="Dashboard content"></ul>
+      </div>
+    </div>

@@ -1,0 +1,8 @@
+# Defines listener/storage once; owned mirror definitions come from the shared file.
+# Docker publishes the port only on host loopback.
+web:
+  address: 0.0.0.0
+  port: 8080
+storage:
+  type: sqlite
+  path: /data/gatus.db

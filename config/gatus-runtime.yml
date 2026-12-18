@@ -1,0 +1,8 @@
+# Embedded dashboard listeners and ephemeral storage. The standalone recipe
+# supplies its own runtime file; Gatus rejects duplicate scalar config keys.
+web:
+  address: 127.0.0.1
+  port: 8082
+storage:
+  type: sqlite
+  path: /tmp/gatus.db
