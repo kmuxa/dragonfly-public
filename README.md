@@ -1,6 +1,6 @@
 # Dragonfly
 
-My personal dashboard, built on [Glance](https://github.com/glanceapp/glance), behind a Google login,
+A dashboard built on [Glance](https://github.com/glanceapp/glance), behind a Google login,
 running from one Docker image on Render and Modal (Koyeb optional). Phone-first.
 
 | Page | What's on it | Accent |
@@ -118,7 +118,7 @@ On a Linux server with systemd and Docker (Compose 2.30 or newer) and, ideally, 
 normal user (tested on Linux servers; see [requirements](deploy/server/README.md#install)):
 
 ```bash
-git clone https://github.com/kmuxa/dragonfly-public.git ~/dragonfly && ~/dragonfly/install.sh
+git clone https://github.com/kmuxa/dragonfly-public.git ~/apps/dragonfly && ~/apps/dragonfly/install.sh
 ```
 
 It asks only for what it needs: your Google OAuth client (with the exact redirect URI to add), the
@@ -141,7 +141,7 @@ built from, e.g. `Dragonfly 1.0.0 (a1b2c3d)`. On a server, `./install.sh --versi
 shows it too and warns when it differs from the checked-out code; `docker compose logs` prints it at
 startup.
 
-**Updating:** `cd ~/dragonfly && ./install.sh --update` pulls the latest code, rebuilds and restarts.
+**Updating:** `cd ~/apps/dragonfly && ./install.sh --update` pulls the latest code, rebuilds and restarts.
 Your `.env` settings and custom checks are kept; only the Gatus check history starts fresh. See
 [Updating](deploy/server/README.md#updating).
 

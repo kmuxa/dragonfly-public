@@ -132,7 +132,7 @@ load_settings() {
 }
 
 preflight() {
-  [[ $(uname -s) == Linux ]] || die "run this on the server, for example: ssh -t SERVER '~/dragonfly/install.sh'"
+  [[ $(uname -s) == Linux ]] || die "run this on the server, for example: ssh -t SERVER '~/apps/dragonfly/install.sh'"
   ((EUID != 0)) || die "run this as your normal user, not with sudo (it asks for sudo when it needs it)"
   command -v docker >/dev/null || die "Docker is not installed: see https://docs.docker.com/engine/install/"
   docker info >/dev/null 2>&1 || die "can't reach Docker. Are you in the docker group? If you were just added, log out and back in."
