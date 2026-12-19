@@ -1,6 +1,8 @@
 # The whole Dragonfly dashboard on the home lab server. It joins the home lab's
 # Docker network so Gatus can reach each app's healthUrl, and watches the
-# inventory that the home lab's services/install.sh writes. Set up and run by
+# inventory that the home lab's services/install.sh writes. It also joins the
+# socket proxy's internal network to stop, start and restart labelled
+# containers; it never mounts the Docker socket. Set up and run by
 # ../../install.sh, which writes this folder's .env (paths and port). See README.md.
 name: dragonfly-homelab
 
@@ -14,14 +16,22 @@ services:
         format: raw
     environment:
       HOMELAB_INVENTORY: /homelab/monitoring.json
+      # Container control through the home lab's socket proxy. Set
+      # DOCKER_PROXY_URL= (blank) in this folder's .env to turn it off.
+      DOCKER_PROXY_URL: ${DOCKER_PROXY_URL-http://socket-proxy:2375}
+      # Which containers were stopped from the dashboard, kept across restarts.
+      CONTROL_STATE_FILE: /app/state/stopped.json
     volumes:
       # The folder, not the file: install.sh may replace the file, and a single-file
       # bind mount would keep showing the old copy.
       - ${HOMELAB_SERVICES_DIR:-${HOME}/homelab/services}:/homelab:ro
       # Your own Gatus checks (*.yml), copied in at startup; never overwritten.
       - ./custom:/app/config/gatus.d:ro
+      - state:/app/state
     networks:
       - homelab
+      # Internal: reaches only the socket proxy, which lets in only "dragonfly".
+      - docker-proxy
     ports:
       # install.sh shares this port over Tailscale (tailscale serve --https=PORT).
       - "127.0.0.1:${DRAGONFLY_PORT:-8882}:8000"
@@ -34,3 +44,9 @@ networks:
   homelab:
     external: true
     name: ${HOMELAB_NETWORK:-homelab}
+  docker-proxy:
+    external: true
+    name: ${DOCKER_PROXY_NETWORK:-docker-proxy}
+
+volumes:
+  state:
