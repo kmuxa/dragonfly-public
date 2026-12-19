@@ -46,19 +46,6 @@ The existing commit uses a short imperative subject: `Add personal Glance dashbo
 
 There are no `dev` or `staging` branches. Work on a branch named for the task (e.g. `dozzle-google-login`), branched from `main`, and merge it into `main` when done.
 
-## Publishing to the public repository
-
-Servers install and update from `kmuxa/dragonfly-public` (`./install.sh --update` pulls its `main`). Its history is separate from this repository's: the files match `main`, but no commits are shared. Locally it is the `public` remote, tracked by the `public-main` branch. After `main` is pushed, publish the new `main` commits by cherry-picking them (skip merge commits), then check that nothing differs:
-
-```bash
-git fetch public && git checkout public-main && git merge --ff-only public/main
-git cherry-pick $(git rev-list --reverse --no-merges <last-published-main-commit>..main)
-git diff main public-main --stat   # must print nothing
-git push public public-main:main
-```
-
-The last published `main` commit is the one whose subject matches the tip of `public/main`. Never push `main` or a task branch to `public`, and never merge between the two histories.
-
 ## Security & Configuration
 
 Keep credentials and private ICS URLs in environment variables; `.env` is ignored. Document new variables in `.env.example`. Preserve loopback bindings for Glance and the bridge, and keep production cookies secure.
