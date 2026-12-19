@@ -1,9 +1,10 @@
 # The whole Dragonfly dashboard on the home lab server. It joins the home lab's
 # Docker network so Gatus can reach each app's healthUrl, and watches the
-# inventory that the home lab's services/install.sh writes. It also joins the
-# socket proxy's internal network to stop, start and restart labelled
-# containers; it never mounts the Docker socket. Set up and run by
-# ../../install.sh, which writes this folder's .env (paths and port). See README.md.
+# inventory that the home lab's services/install.sh writes. Its own socket
+# proxy, on an internal network, lets it list containers and stop, start and
+# restart them; Dragonfly itself never mounts the Docker socket. Set up and run
+# by ../../install.sh, which writes this folder's .env (paths, port, docker
+# group, profiles). See README.md.
 name: dragonfly-homelab
 
 services:
@@ -16,8 +17,9 @@ services:
         format: raw
     environment:
       HOMELAB_INVENTORY: /homelab/monitoring.json
-      # Container control through the home lab's socket proxy. Set
-      # DOCKER_PROXY_URL= (blank) in this folder's .env to turn it off.
+      # Container control through the socket proxy below. Set
+      # DOCKER_PROXY_URL= (blank) in this folder's .env, then run ../../install.sh,
+      # to turn it off.
       DOCKER_PROXY_URL: ${DOCKER_PROXY_URL-http://socket-proxy:2375}
       # Which containers were stopped from the dashboard, kept across restarts.
       CONTROL_STATE_FILE: /app/state/stopped.json
@@ -39,6 +41,35 @@ services:
     mem_limit: 512m
     restart: unless-stopped
     stop_grace_period: 30s
+
+  # The only thing that touches the Docker socket. It accepts connections from
+  # "dragonfly" alone, on an internal network with no route out and no published
+  # port, and allows only the requests below: container list, inspect and stats,
+  # disk usage, start/stop/restart, and the build-cache and dangling-image prunes.
+  # The bridge's tests check its client against these exact rules.
+  socket-proxy:
+    image: wollomatic/socket-proxy:1
+    profiles: [control] # install.sh sets COMPOSE_PROFILES=control unless control is off
+    user: "65534:${DOCKER_GID:-0}" # nobody, in the docker group (install.sh finds its id)
+    read_only: true
+    mem_limit: 64m
+    cpus: 0.25
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
+    command:
+      - '-loglevel=info'
+      - '-listenip=0.0.0.0'
+      - '-allowfrom=dragonfly'
+      - '-allowGET=(/_ping|/v1\.[0-9]+/(containers/json|containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/(json|stats)|system/df))'
+      - '-allowPOST=/v1\.[0-9]+/(containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/(start|stop|restart)|images/prune|build/prune)'
+      - '-watchdoginterval=3600'
+      - '-stoponwatchdog'
+      - '-shutdowngracetime=5'
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - docker-proxy
+    restart: unless-stopped
 
 networks:
   homelab:

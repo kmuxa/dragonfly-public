@@ -22,11 +22,14 @@ import (
 
 // Home lab container control. Dragonfly never mounts the Docker socket: it
 // talks only to a socket proxy that allows container list/inspect/stats,
-// start/stop/restart and image/build-cache prune. Only containers labelled
-// dragonfly.control=true are listed or controlled, and every action re-reads
-// the label from Docker first. Without DOCKER_PROXY_URL the feature is off.
+// start/stop/restart and image/build-cache prune. Every running container is
+// listed, so new services show up on their own; dragonfly.control=false hides
+// one. Protected containers (Dragonfly and what it relies on, the tailnet, DNS
+// and metrics, or dragonfly.control=protect) are shown without buttons. Every
+// action re-reads the container from Docker first. Without DOCKER_PROXY_URL
+// the feature is off.
 const (
-	controlLabel = "dragonfly.control"
+	controlLabel = "dragonfly.control" // false: hidden; protect: no buttons; true: listed even when stopped
 	urlLabel     = "dragonfly.url"
 	checkLabel   = "dragonfly.check" // optional: the inventory ids a container serves
 	// Docker 25+ (API 1.44) is the oldest engine Docker 29 still accepts.
@@ -36,6 +39,18 @@ const (
 	flashTTL         = 30 * time.Second
 	// A mark this young is never cleared for a running container: its stop may still be in progress.
 	markGrace = 2 * time.Minute
+)
+
+// Never stopped from the dashboard, matched by image (any registry or tag) or
+// by container name or Compose service: stopping one would cut off the
+// dashboard, the tailnet, DNS for your devices, or the metrics. CONTROL_PROTECT
+// adds more, comma-separated.
+var (
+	protectedImages = []string{"dragonfly", "tailscale/tailscale", "wollomatic/socket-proxy", "tecnativa/docker-socket-proxy",
+		"linuxserver/socket-proxy", "henrygd/beszel", "henrygd/beszel-agent", "adguard/adguardhome"}
+	protectedNames = []string{"dragonfly", "tailscale", "socket-proxy", "beszel", "beszel-agent", "adguard-home", "adguardhome"}
+	// Dragonfly's own home lab Compose project: the dashboard and its socket proxy.
+	protectedProject = "dragonfly-homelab"
 )
 
 var (
@@ -152,6 +167,7 @@ type dockerInspect struct {
 		Running bool   `json:"Running"`
 	} `json:"State"`
 	Config struct {
+		Image  string            `json:"Image"`
 		Labels map[string]string `json:"Labels"`
 	} `json:"Config"`
 	HostConfig struct {
@@ -206,20 +222,38 @@ func (s dockerStats) memoryUsed() uint64 {
 	return used
 }
 
+// list returns every named container that hasn't opted out, stopped ones too.
 func (d *dockerClient) list(ctx context.Context) ([]dockerContainer, error) {
-	filters, _ := json.Marshal(map[string][]string{"label": {controlLabel + "=true"}})
 	var all []dockerContainer
-	if _, err := d.call(ctx, http.MethodGet, "/containers/json", url.Values{"all": {"true"}, "filters": {string(filters)}}, 2<<20, &all); err != nil {
+	if _, err := d.call(ctx, http.MethodGet, "/containers/json", url.Values{"all": {"true"}}, 2<<20, &all); err != nil {
 		return nil, err
 	}
-	// The proxy, not Docker, could have answered; never trust the filter alone.
 	out := all[:0]
 	for _, c := range all {
-		if c.Labels[controlLabel] == "true" && c.name() != "" {
+		if c.Labels[controlLabel] != "false" && c.name() != "" {
 			out = append(out, c)
 		}
 	}
 	return out, nil
+}
+
+// imageRepo is an image reference without registry, tag or digest:
+// "ghcr.io/tailscale/tailscale:v1" and "tailscale/tailscale" are both "tailscale/tailscale".
+func imageRepo(image string) string {
+	image = strings.ToLower(strings.TrimSpace(image))
+	image, _, _ = strings.Cut(image, "@")
+	if i := strings.LastIndex(image, ":"); i > strings.LastIndex(image, "/") {
+		image = image[:i]
+	}
+	if first, rest, ok := strings.Cut(image, "/"); ok && (strings.ContainsAny(first, ".:") || first == "localhost") {
+		image = rest
+	}
+	return strings.TrimPrefix(image, "library/")
+}
+
+// isRunning is true for anything still holding resources: running, paused, restarting.
+func isRunning(state string) bool {
+	return state != "" && state != "exited" && state != "created" && state != "dead"
 }
 
 func (d *dockerClient) inspect(ctx context.Context, idOrName string) (dockerInspect, error) {
@@ -415,8 +449,9 @@ type containerFlash struct {
 type containerControl struct {
 	docker  *dockerClient
 	state   *stoppedState
-	origin  string // PUBLIC_URL's scheme://host, the only Origin accepted
-	selfID  string // never act on Dragonfly's own container
+	origin  string   // PUBLIC_URL's scheme://host, the only Origin accepted
+	selfID  string   // never act on Dragonfly's own container
+	protect []string // CONTROL_PROTECT: more names or images never to act on
 	beszel  string
 	dozzle  string
 	changed func() // called after a stop mark changes (rewrites homelab.yml)
@@ -441,6 +476,7 @@ func newContainerControl(proxyURL string) (*containerControl, error) {
 		origin:  originOf(os.Getenv("PUBLIC_URL")),
 		beszel:  strings.TrimRight(safeURL(os.Getenv("BESZEL_URL")), "/"),
 		dozzle:  strings.TrimRight(safeURL(os.Getenv("DOZZLE_URL")), "/"),
+		protect: splitList(strings.ToLower(os.Getenv("CONTROL_PROTECT"))),
 		samples: map[string]statsSample{},
 		changed: kickHomelab,
 	}
@@ -449,6 +485,57 @@ func newContainerControl(proxyURL string) (*containerControl, error) {
 		c.selfID = h
 	}
 	return c, nil
+}
+
+// protected reports whether a container is shown without buttons.
+func (c *containerControl) protected(id, name, image string, labels map[string]string) bool {
+	if labels[controlLabel] == "protect" || labels["com.docker.compose.project"] == protectedProject {
+		return true
+	}
+	if c.selfID != "" && strings.HasPrefix(id, c.selfID) {
+		return true
+	}
+	repo := imageRepo(image)
+	if contains(protectedImages, repo) || contains(c.protect, repo) {
+		return true
+	}
+	for _, n := range []string{name, labels["com.docker.compose.service"]} {
+		if n = strings.ToLower(n); n != "" && (contains(protectedNames, n) || contains(c.protect, n)) {
+			return true
+		}
+	}
+	return false
+}
+
+// shown: every running container, and a stopped one only if it was stopped
+// here or is labelled dragonfly.control=true, so finished one-off jobs stay out.
+func shown(name, state string, labels map[string]string, marks map[string]stoppedMark) bool {
+	if labels[controlLabel] == "false" {
+		return false
+	}
+	_, marked := marks[name]
+	return isRunning(state) || marked || labels[controlLabel] == "true"
+}
+
+// appURL is the dragonfly.url label, else the url of the inventory app the
+// container serves.
+func appURL(name string, labels map[string]string, inv *homelabInventory) string {
+	if u := safeURL(labels[urlLabel]); u != "" {
+		return u
+	}
+	if inv == nil {
+		return ""
+	}
+	for _, id := range checkIDs(name, labels) {
+		for _, s := range inv.Services {
+			if strings.EqualFold(s.ID, id) {
+				if u := safeURL(s.URL); u != "" {
+					return u
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // links gives the Beszel and Dozzle addresses: BESZEL_URL and DOZZLE_URL when
@@ -596,6 +683,7 @@ type containerRow struct {
 	State        string  `json:"state"`  // Docker's: running, exited, restarting…
 	Status       string  `json:"status"` // e.g. "Up 3 hours"
 	Running      bool    `json:"running"`
+	Protected    bool    `json:"protected"` // shown without buttons
 	StoppedByYou bool    `json:"stoppedByYou"`
 	URL          string  `json:"url,omitempty"`
 	LogsURL      string  `json:"logsUrl,omitempty"`
@@ -623,17 +711,24 @@ type containersResponse struct {
 func (c *containerControl) snapshot(ctx context.Context) (containersResponse, error) {
 	listCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	list, err := c.docker.list(listCtx)
+	all, err := c.docker.list(listCtx)
 	if err != nil {
 		return containersResponse{Containers: []containerRow{}}, err
 	}
-	c.reconcile(list)
+	c.reconcile(all)
+	marks := c.state.read()
+	var list []dockerContainer
+	for _, ct := range all {
+		if shown(ct.name(), ct.State, ct.Labels, marks) {
+			list = append(list, ct)
+		}
+	}
 	var stale, running []string
 	cold := false
 	now := time.Now()
 	c.mu.Lock()
 	for _, ct := range list {
-		if ct.State != "running" {
+		if !isRunning(ct.State) {
 			continue
 		}
 		running = append(running, ct.ID)
@@ -667,14 +762,15 @@ func (c *containerControl) snapshot(ctx context.Context) (containersResponse, er
 			}
 		}
 	}
-	marks := c.state.read()
-	beszel, dozzle := c.links(currentHomelab())
+	inv := currentHomelab()
+	beszel, dozzle := c.links(inv)
 	resp := containersResponse{Containers: make([]containerRow, 0, len(list)), MetricsURL: beszel}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, ct := range list {
 		name := ct.name()
-		row := containerRow{Name: name, Image: ct.Image, State: ct.State, Status: ct.Status, Running: ct.State == "running", URL: safeURL(ct.Labels[urlLabel])}
+		row := containerRow{Name: name, Image: ct.Image, State: ct.State, Status: ct.Status, Running: isRunning(ct.State),
+			Protected: c.protected(ct.ID, name, ct.Image, ct.Labels), URL: appURL(name, ct.Labels, inv)}
 		_, row.StoppedByYou = marks[name]
 		row.StoppedByYou = row.StoppedByYou && !row.Running
 		if dozzle != "" && len(ct.ID) >= 12 {
@@ -770,11 +866,13 @@ func (c *containerControl) watch(every time.Duration) {
 var (
 	errInvalidAction   = errors.New("unknown container or action")
 	errNotControllable = errors.New("not a controllable container")
+	errProtected       = fmt.Errorf("%w: it is protected; stop it on the server if you must", errNotControllable)
 	errNoContainer     = errors.New("no such container")
 )
 
 // act re-reads the container from Docker and acts only on the exact name, by
-// id, when it carries dragonfly.control=true. It returns the message to show.
+// id, when the widget would offer the button: shown, and not protected. It
+// returns the message to show.
 func (c *containerControl) act(ctx context.Context, name, action string) (string, error) {
 	if !containerNameRE.MatchString(name) || containerVerbs[action] == "" {
 		return "", errInvalidAction
@@ -788,12 +886,13 @@ func (c *containerControl) act(ctx context.Context, name, action string) (string
 	if err != nil {
 		return "", err
 	}
-	// Docker also resolves id prefixes; insist on the exact name and the label.
-	if strings.TrimPrefix(info.Name, "/") != name || info.Config.Labels[controlLabel] != "true" || info.ID == "" {
+	// Docker also resolves id prefixes; insist on the exact name.
+	labels := info.Config.Labels
+	if strings.TrimPrefix(info.Name, "/") != name || info.ID == "" || !shown(name, info.State.Status, labels, c.state.read()) {
 		return "", errNotControllable
 	}
-	if c.selfID != "" && strings.HasPrefix(info.ID, c.selfID) {
-		return "", errNotControllable
+	if c.protected(info.ID, name, info.Config.Image, labels) {
+		return "", errProtected
 	}
 	if action == "stop" {
 		// Mark first, so the check is gone before Gatus can see it fail.

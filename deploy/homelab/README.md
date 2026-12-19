@@ -34,7 +34,8 @@ The installer then:
 
 - generates the login cookie secret and the dashboard secret key;
 - creates the `homelab` Docker network if it doesn't exist yet;
-- creates the internal `docker-proxy` network for the socket proxy, if it doesn't exist yet;
+- creates the internal `docker-proxy` network for its socket proxy, if it doesn't exist yet, and
+  runs the proxy in the group that owns the Docker socket;
 - builds the image (several minutes and about 1 GB of memory the first time);
 - starts the container and waits for it to answer;
 - shares it on your tailnet with `tailscale serve`, which asks for sudo;
@@ -90,9 +91,9 @@ which lives inside the container and starts fresh whenever the container is recr
   needs. Update this once with `git pull --ff-only && ./install.sh` instead. If you already ran
   `./install.sh --update` and it stopped with "network docker-proxy declared as external, but
   could not be found", run `./install.sh`. Later updates rerun the pulled installer themselves.
-- **Container control:** after updating, the installer warns until the home lab runs the socket
-  proxy; nothing else changes until then. Once the proxy and labels are in place ([Container
-  control](#container-control)), `./install.sh --status` confirms it; no restart is needed.
+- **Container control:** Dragonfly runs its own socket proxy, so updating is enough; no home lab
+  change or label is needed. If the home lab already runs a socket proxy on the `docker-proxy`
+  network, `./install.sh --status` warns: remove it from that network.
 - **Home lab updates:** update the home lab on its own (`git pull`, then
   `services/install.sh --update` in `~/homelab`). Dragonfly notices the rewritten
   `monitoring.json` within a minute.
@@ -148,8 +149,9 @@ Gatus history is kept inside the container and is lost when the container is rec
 
 ## Container control
 
-The **Top consumers** widget on the Muxaase page lists the home lab containers you've marked as
-stoppable, heaviest RAM first. Each row has RAM and CPU bars and a state, and you can stop, start
+The **Top consumers** widget on the Muxaase page lists every running container on the server,
+heaviest RAM first. New containers appear on their own, whichever stack started them: nothing needs
+a label. Each row has RAM and CPU bars and a state, and you can stop, start
 or restart the container. Stopping a container frees its RAM; neither stopping nor pausing frees
 disk, so the widget also shows `docker system df` totals with a **Reclaim disk** button, which
 removes unused build cache and dangling images. The buttons are plain HTML forms, with no
@@ -162,12 +164,17 @@ are kept in the `state` volume, so they survive a rebuild.
 
 How it stays safe:
 
-- Dragonfly never mounts the Docker socket. It talks only to a socket proxy on an internal
-  network, which accepts connections from `dragonfly` alone. The proxy allows container list,
+- Dragonfly never mounts the Docker socket. It talks only to its own socket proxy (the
+  `socket-proxy` service in `compose.yml`) on an internal network, which accepts connections from
+  `dragonfly` alone. The proxy allows container list,
   inspect and stats, `docker system df`, start, stop and restart, and the two prunes. Create,
   exec, delete and everything else are refused.
-- Only containers labelled `dragonfly.control=true` are listed. Before every action, Dragonfly
-  reads the container's labels from Docker again and acts on its exact name and id.
+- Protected containers are shown without buttons: Dragonfly and its proxy, Tailscale, the Beszel
+  hub and agent, and AdGuard Home (DNS for your devices). They're recognised by image, from any
+  registry, or by container or Compose service name. Before every action, Dragonfly reads the
+  container from Docker again and acts on its exact name and id.
+- Stopped containers are listed only when they were stopped here (or are labelled
+  `dragonfly.control=true`), so finished one-off jobs such as migrations stay out.
 - Every button press must come from the dashboard's own address (the `Origin` header must match
   `PUBLIC_URL`) and carry a valid dashboard password session, on top of the Google login.
 - On the cloud copies, and anywhere `DOCKER_PROXY_URL` is unset, the widget is hidden and the
@@ -177,7 +184,9 @@ Settings:
 
 | Where | Setting | Meaning |
 |---|---|---|
-| `deploy/homelab/.env` | `DOCKER_PROXY_URL` | the socket proxy, default `http://socket-proxy:2375`; set it blank to turn control off |
+| `deploy/homelab/.env` | `DOCKER_PROXY_URL` | the socket proxy, default `http://socket-proxy:2375`; set it blank and run `./install.sh` to turn control off (the proxy stops too) |
+| `deploy/homelab/.env` | `DOCKER_GID`, `COMPOSE_PROFILES` | written by the installer: the Docker socket's group, and `control` to run the proxy |
+| `.env` | `CONTROL_PROTECT` | optional: more container names or images to protect, comma-separated |
 | `deploy/homelab/.env` | `DOCKER_PROXY_NETWORK` | the proxy's internal network, default `docker-proxy` (the installer creates it) |
 | `.env` | `BESZEL_URL`, `DOZZLE_URL` | optional: Metrics (Beszel) and Logs (Dozzle) links on each row; when blank, the `url` of the inventory's `beszel` and `dozzle` apps |
 
@@ -190,48 +199,12 @@ This repository doesn't change the home lab. These are the changes it needs:
 
 - [ ] **Limits on every long-running service.** Give each one `mem_limit` and `cpus`, so the bars
   show usage against a real limit and one app can't starve the rest.
-- [ ] **Labels on the services you may stop.** Add `dragonfly.control=true` and
-  `dragonfly.url=https://…` (the app's address, which the row's name links to). If a container's
-  name and Compose service differ from its `id` in `monitoring.json`, also add
-  `dragonfly.check=<id>` so stopping it pauses the right check. **Never** label `dragonfly`,
-  `tailscale`, `socket-proxy`, or the Beszel hub or agent. Stopping any of these would cut off
-  the dashboard or its metrics.
-- [ ] **The socket proxy**, on an internal network only. Find the docker group's id with
-  `getent group docker | cut -d: -f3`. Create the network with
-  `docker network create --internal docker-proxy` if it doesn't exist yet, then add:
-
-  ```yaml
-  services:
-    socket-proxy:
-      image: wollomatic/socket-proxy:1
-      container_name: socket-proxy
-      restart: unless-stopped
-      user: "65534:${DOCKER_GID}"   # nobody, in the docker group
-      read_only: true
-      mem_limit: 64m
-      cpus: 0.25
-      cap_drop: [ALL]
-      security_opt: [no-new-privileges]
-      command:
-        - '-loglevel=info'
-        - '-listenip=0.0.0.0'
-        - '-allowfrom=dragonfly'
-        - '-allowGET=(/_ping|/v1\.[0-9]+/(containers/json|containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/(json|stats)|system/df))'
-        - '-allowPOST=/v1\.[0-9]+/(containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/(start|stop|restart)|images/prune|build/prune)'
-        - '-watchdoginterval=3600'
-        - '-stoponwatchdog'
-        - '-shutdowngracetime=5'
-      volumes:
-        - /var/run/docker.sock:/var/run/docker.sock:ro
-      networks: [docker-proxy]
-
-  networks:
-    docker-proxy:
-      external: true   # created with --internal: no route out, no published port
-  ```
-
-  The proxy adds `^` and `$` to each rule and matches the path alone, so these two rules are the
-  whole allowlist. Dragonfly's tests check the client against these exact lines.
+- **Labels, all optional.** Nothing needs one. On a service's Compose definition:
+  `dragonfly.control=false` hides it, `dragonfly.control=protect` keeps its buttons off,
+  `dragonfly.url=https://…` links its name (otherwise the inventory's `url` for the matching id
+  is used), and `dragonfly.check=<id>` names the check to pause when its Compose service differs
+  from its `id` in `monitoring.json`.
+- **No socket proxy.** Dragonfly brings its own; don't add another to the `docker-proxy` network.
 - [ ] **Dozzle behind the login.** Remove `DOZZLE_ENABLE_ACTIONS`, because starting and stopping
   belongs to Dragonfly, and remove Dozzle's published port. Put Dozzle behind oauth2-proxy with
   `DOZZLE_AUTH_PROVIDER=forward-proxy`, `DOZZLE_AUTH_HEADER_USER=X-Forwarded-User`,

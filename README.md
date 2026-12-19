@@ -126,9 +126,9 @@ Google accounts allowed in, a dashboard password, and optionally a Telegram bot 
 It generates the other secrets, builds the image, starts it, shares it on your tailnet at
 `https://<server>.<tailnet>.ts.net:8882` and tells you what to do next. Every home lab app the home
 lab's `services/install.sh` installs then appears under **Muxaase › Others** within a minute.
-With the home lab's socket proxy in place, **Muxaase › Top consumers** stops, starts and restarts
-the containers you label `dragonfly.control=true`
-([container control](deploy/homelab/README.md#container-control)). Safe to run again; `--status`, `--update`, `--telegram` and `--remove` cover the rest.
+**Muxaase › Top consumers** shows every container's RAM and CPU, new ones included, and stops,
+starts and restarts them through Dragonfly's own locked-down socket proxy; the dashboard, tailnet,
+DNS and metrics containers are protected ([container control](deploy/homelab/README.md#container-control)). Safe to run again; `--status`, `--update`, `--telegram` and `--remove` cover the rest.
 See [deploy/homelab](deploy/homelab/README.md) for details.
 
 **Updating:** `cd ~/dragonfly && ./install.sh --update` pulls the latest code, rebuilds and restarts.

@@ -121,13 +121,13 @@
             {{ if eq .Response.StatusCode 404 }}<div class="df-containers-off"></div>
             {{ else if ne .Response.StatusCode 200 }}
             <p class="color-negative">Container control is unavailable{{ with .JSON.String "error" }}: {{ . }}{{ end }}.</p>
-            <p class="size-h6 color-subdue">Is the home lab's socket proxy running? Check with ./install.sh --status on the server.</p>
+            <p class="size-h6 color-subdue">Is Dragonfly's socket proxy running? ./install.sh --status on the server says what's wrong.</p>
             {{ else }}
             {{ if .JSON.Exists "flash" }}<p class="df-flash {{ if .JSON.Bool "flash.ok" }}df-flash-ok{{ else }}df-flash-error{{ end }}" role="status">{{ .JSON.String "flash.message" }}</p>{{ end }}
-            <p class="size-h6 color-subdue margin-bottom-10">Home lab containers labelled dragonfly.control=true, heaviest RAM first. Stopping frees RAM and pauses the app's check until you start it; Reclaim disk frees disk.</p>
+            <p class="size-h6 color-subdue margin-bottom-10">Every running home lab container, heaviest RAM first; new ones appear on their own. Stopping frees RAM and pauses the app's check until you start it; Reclaim disk frees disk. Protected ones (the dashboard, tailnet, DNS, metrics) have no buttons.</p>
             {{ $metrics := .JSON.String "metricsUrl" }}
             {{ $rows := .JSON.Array "containers" }}
-            {{ if eq (len $rows) 0 }}<p class="color-subdue">No container is labelled dragonfly.control=true yet. See deploy/homelab/README.md.</p>{{ end }}
+            {{ if eq (len $rows) 0 }}<p class="color-subdue">No containers are running.</p>{{ end }}
             <ul class="df-containers">
             {{ range $rows }}{{ $name := .String "name" }}
               <li class="df-ct" id="df-container-{{ $name }}" data-df-search data-name="{{ $name }}" data-context="Muxaase · Top consumers">
@@ -139,6 +139,7 @@
                   {{ else if or (eq $state "restarting") (eq $state "paused") }}<span class="df-pill df-pill-warn">{{ if eq $state "paused" }}Paused{{ else }}Restarting{{ end }}</span>
                   {{ else if eq $state "created" }}<span class="df-pill df-pill-idle">Created</span>
                   {{ else }}<span class="df-pill df-pill-bad">Stopped</span>{{ end }}
+                  {{ if .Bool "protected" }}<span class="df-pill df-pill-idle" title="Not stopped from the dashboard: Dragonfly, the tailnet, DNS or metrics rely on it">Protected</span>{{ end }}
                 </div>
                 <p class="size-h6 color-subdue df-ct-image">{{ .String "image" }} · {{ .String "status" }}</p>
                 {{ if .Bool "running" }}{{ if .Bool "measured" }}
@@ -148,7 +149,8 @@
                 </div>
                 {{ else }}<p class="size-h6 color-subdue">Measuring…</p>{{ end }}{{ end }}
                 <div class="df-ct-actions size-h6">
-                  {{ if .Bool "running" }}
+                  {{ if .Bool "protected" }}
+                  {{ else if .Bool "running" }}
                   <form method="post" action="/api/containers/{{ $name }}/stop"><button type="submit" class="df-btn df-btn-stop" aria-label="Stop {{ $name }}">Stop</button></form>
                   <form method="post" action="/api/containers/{{ $name }}/restart"><button type="submit" class="df-btn" aria-label="Restart {{ $name }}">Restart</button></form>
                   {{ else }}
