@@ -67,6 +67,8 @@ load_settings() {
   SERVICES_DIR=${SERVICES_DIR:-$HOME/homelab/services}
   NETWORK=${HOMELAB_NETWORK:-$(env_get "$COMPOSE_ENV" HOMELAB_NETWORK)}
   NETWORK=${NETWORK:-homelab}
+  PROXY_NETWORK=${DOCKER_PROXY_NETWORK:-$(env_get "$COMPOSE_ENV" DOCKER_PROXY_NETWORK)}
+  PROXY_NETWORK=${PROXY_NETWORK:-docker-proxy}
   [[ $PORT =~ ^[0-9]+$ ]] || die "DRAGONFLY_PORT must be a number"
 }
 
@@ -271,8 +273,17 @@ configure_homelab() {
   else
     ok "joining the Docker network \"$NETWORK\""
   fi
+  # Container control reaches the home lab's socket proxy over this network
+  # only. Internal: no route out, so nothing else can use it to reach Docker.
+  if ! docker network inspect "$PROXY_NETWORK" >/dev/null 2>&1; then
+    docker network create --internal "$PROXY_NETWORK" >/dev/null
+    ok "created the internal Docker network \"$PROXY_NETWORK\" for the socket proxy"
+  elif [[ $(docker network inspect -f '{{.Internal}}' "$PROXY_NETWORK") != true ]]; then
+    warn "the Docker network \"$PROXY_NETWORK\" is not internal; recreate it with: docker network create --internal $PROXY_NETWORK"
+  fi
   env_put "$COMPOSE_ENV" HOMELAB_SERVICES_DIR "$mount"
   env_put "$COMPOSE_ENV" HOMELAB_NETWORK "$NETWORK"
+  env_put "$COMPOSE_ENV" DOCKER_PROXY_NETWORK "$PROXY_NETWORK"
   env_put "$COMPOSE_ENV" DRAGONFLY_PORT "$PORT"
 }
 
@@ -331,6 +342,35 @@ publish() {
   fi
 }
 
+# Container control needs the home lab's socket proxy. Without it everything
+# else still works, so this only warns and explains.
+check_control() {
+  local proxy reply others count
+  proxy=$(compose exec -T dragonfly printenv DOCKER_PROXY_URL </dev/null 2>/dev/null) || proxy=""
+  if [[ -z $proxy ]]; then
+    step "container control is off (DOCKER_PROXY_URL is blank in $COMPOSE_ENV)"
+    return 0
+  fi
+  reply=$(compose exec -T dragonfly sh -c 'wget -q -T 3 -O - "$DOCKER_PROXY_URL/_ping" 2>&1' </dev/null 2>/dev/null) || true
+  if [[ $reply == OK ]]; then
+    count=$(compose exec -T dragonfly wget -q -T 5 -O - http://127.0.0.1:7801/containers </dev/null 2>/dev/null | grep -o '"name":' | wc -l | tr -d ' ') || count=0
+    ok "container control: the socket proxy answers; $count labelled container(s) (dragonfly.control=true)"
+    return 0
+  fi
+  # Whatever else is on the proxy network besides Dragonfly itself.
+  others=$(docker network inspect -f '{{range .Containers}}{{.Name}} {{end}}' "$PROXY_NETWORK" 2>/dev/null |
+    tr ' ' '\n' | grep -v -e '^$' -e dragonfly | tr '\n' ' ') || true
+  if [[ $reply == *403* ]]; then
+    warn "container control: the socket proxy refused Dragonfly; its command needs -allowfrom=dragonfly and the allowlist"
+  elif [[ -z $others ]]; then
+    warn "container control: no socket proxy on the \"$PROXY_NETWORK\" network yet"
+  else
+    warn "container control: the socket proxy at $proxy doesn't answer (on \"$PROXY_NETWORK\": ${others% })"
+  fi
+  warn "the socket-proxy service to add or compare: deploy/homelab/README.md, \"Home lab side\""
+  warn "or turn container control off: set DOCKER_PROXY_URL= in $COMPOSE_ENV, then run ./install.sh"
+}
+
 # What the running container reports about the home lab and alerts.
 verify() {
   local logs line
@@ -350,6 +390,7 @@ verify() {
   if grep -q 'configuredProviders=\[[^]]*telegram' <<<"$logs"; then
     ok "Telegram alerts active"
   fi
+  check_control
 }
 
 summary() {
@@ -361,6 +402,7 @@ summary() {
     1. Sign in with Google: $(env_get "$ENV_FILE" ALLOWED_EMAILS)
     2. Then the dashboard login: user "$user" and the password you chose.
   Home lab apps are under Muxaase > Others, and in Gatus at $(url)/gatus/
+  Stop, start and restart labelled containers under Muxaase > Top consumers.
 
   If Google says "redirect_uri_mismatch", add this to your OAuth client's redirect URIs:
     $(url)/oauth2/callback

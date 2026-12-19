@@ -7,7 +7,7 @@ Dragonfly is a personal Glance dashboard behind Google authentication. `entrypoi
 - `config/glance.yml`: shared settings and page includes.
 - `config/pages/`: Home, Third Parties (`services`), and Muxaase YAML layouts. Muxaase shows Live, Staging and Others as tabs.
 - `assets/`: dashboard CSS, branding images, and icons.
-- `bridge/`: independent Go module converting ICS feeds into JSON; calendar, provider, news, and deployment tests live in `*_test.go`, with fixtures in `testdata/`.
+- `bridge/`: independent Go module converting ICS feeds into JSON; calendar, provider, news, deployment, and container-control tests live in `*_test.go`, with fixtures in `testdata/`.
 - `config/monitoring.json`: non-secret provider inventory, environment-specific deployments, dependency mappings, and news sources.
 - `Dockerfile`, `render.yaml`, and `deploy/`: container build and Render, Koyeb, and Modal deployment configuration; `install.sh` sets up and runs the dashboard on the home lab server from `deploy/homelab/`, watching the home lab inventory (`HOMELAB_INVENTORY`) and setting up Telegram alerts. Check it with `shellcheck -S warning install.sh`.
 

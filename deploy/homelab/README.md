@@ -34,6 +34,7 @@ The installer then:
 
 - generates the login cookie secret and the dashboard secret key;
 - creates the `homelab` Docker network if it doesn't exist yet;
+- creates the internal `docker-proxy` network for the socket proxy, if it doesn't exist yet;
 - builds the image (several minutes and about 1 GB of memory the first time);
 - starts the container and waits for it to answer;
 - shares it on your tailnet with `tailscale serve`, which asks for sudo;
@@ -45,7 +46,7 @@ Run it again at any time: it keeps what's set and asks only for what's missing.
 | Command | What it does |
 |---|---|
 | `./install.sh` | set up, or repair, everything |
-| `./install.sh --status` | is it running and shared, how many home lab checks, which checks failed recently |
+| `./install.sh --status` | is it running and shared, how many home lab checks, which checks failed recently, does the socket proxy answer |
 | `./install.sh --update` | `git pull`, rebuild and restart |
 | `./install.sh --telegram` | set up or change Telegram alerts |
 | `./install.sh --restart` | restart it, for example after editing your own checks |
@@ -57,7 +58,8 @@ Settings live in two files, both ignored by Git:
 - `.env` holds logins, alerts and optional widget tokens (`ICS_MINE`, `TODOIST_TOKEN`,
   `TMDB_TOKEN`); see `.env.example`. Run `./install.sh` after editing it.
 - `deploy/homelab/.env` holds `HOMELAB_SERVICES_DIR` (default `~/homelab/services`),
-  `HOMELAB_NETWORK` (default `homelab`) and `DRAGONFLY_PORT` (default `8882`). Set these as
+  `HOMELAB_NETWORK` (default `homelab`), `DOCKER_PROXY_NETWORK` (default `docker-proxy`) and
+  `DRAGONFLY_PORT` (default `8882`). Set these as
   environment variables on the first run to change them, for example
   `DRAGONFLY_PORT=8883 ./install.sh`.
 
