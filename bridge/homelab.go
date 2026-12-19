@@ -202,7 +202,11 @@ func (w *homelabWatcher) write(inv *homelabInventory) {
 	if err != nil {
 		log.Printf("home lab checks %s: %v", w.output, err)
 	} else if changed && inv != nil {
-		log.Printf("home lab checks updated: %d apps, %d checks", len(inv.Services), len(inv.Checks))
+		paused := ""
+		if n := len(stoppedChecks()); n > 0 {
+			paused = fmt.Sprintf(" (%d paused: stopped from the dashboard)", n)
+		}
+		log.Printf("home lab checks updated: %d apps, %d checks%s", len(inv.Services), len(inv.Checks), paused)
 	}
 }
 func (w *homelabWatcher) run(stop <-chan struct{}) {
