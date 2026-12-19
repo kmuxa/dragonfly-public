@@ -45,7 +45,7 @@ FROM alpine:3.24 AS check-generator
 RUN apk add --no-cache ca-certificates
 WORKDIR /app
 COPY --from=bridge /out/bridge ./bridge
-COPY config/defaults.env config/monitoring.json config/gatus.yml ./config/
+COPY config/defaults.env config/gatus.yml config/monitoring*.json ./config/
 COPY build/generate-checks.sh ./generate-checks.sh
 ENTRYPOINT ["/app/generate-checks.sh"]
 

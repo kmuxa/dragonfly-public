@@ -133,7 +133,7 @@
                   </div>
                 </section>
                 {{ $services := .Array "services" }}
-                {{ range $services }}{{ if and (eq (.String "kind") "backend") (eq (.String "name") "spreadaot_api") }}{{ $app := .String "label" }}
+                {{ range $services }}{{ if and (eq (.String "kind") "backend") (.Bool "featured") }}{{ $app := .String "label" }}
                 <section class="df-deployment-kind">
                   <h3 class="size-h3 color-highlight margin-bottom-10">{{ $app }}</h3>
                   <div class="df-backends">
@@ -152,7 +152,7 @@
                 <section class="df-deployment-kind">
                   <h3 class="size-h3 color-highlight margin-bottom-10">Standalone</h3>
                   <div class="df-backends">
-                  {{ range $services }}{{ if and (eq (.String "kind") "backend") (ne (.String "name") "spreadaot_api") }}
+                  {{ range $services }}{{ if and (eq (.String "kind") "backend") (not (.Bool "featured")) }}
                     <section id="df-service-{{ $environment }}-{{ .String "name" }}" data-df-search data-name="{{ .String "label" }}" data-context="Apps · {{ $label }} · Standalone" class="df-deployment df-backend df-backend-compact">
                       {{ template "df-service-row" . }}
                       {{ if gt (len (.Array "dependencies")) 0 }}

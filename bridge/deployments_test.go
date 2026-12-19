@@ -41,16 +41,22 @@ func TestMonitoringInventory(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("category membership: %v", got)
 	}
-	wantLabels := [][]string{{"muxaase.com", "veccel.org", "vics.edu.gh", "spreadaot.com", "spreadaot.api", "booommn.com", "gonggong.dev", "ntfy.dev", "NATS"}, {"muxaase.vercel.com", "veccel.vercel.org", "vics.edu.gh.vercel.com", "spreadaot.vercel.com", "spreadaot.dev", "Spreadaot API", "gonggong.dev", "ntfy.dev", "Dragonfly", "NATS"}}
+	wantLabels := [][]string{{"example.com", "blog.example.com", "docs.example.com", "shop.example.com", "Example API", "app.example.com", "Worker", "ntfy", "NATS"}, {"staging.example.com", "blog.staging.example.com", "docs.staging.example.com", "shop.staging.example.com", "Preview", "Example API", "Worker", "ntfy", "Dragonfly", "NATS"}}
 	for i, e := range monitoring.Environments {
 		labels := []string{}
 		for _, d := range e.Deployments {
 			labels = append(labels, d.Label)
-			if d.ID == "spreadaot_api" && len(d.Dependencies) != 7 {
-				t.Fatalf("missing dependencies: %+v", d)
+			if d.ID == "api" && (len(d.Dependencies) != 7 || !d.Featured) {
+				t.Fatalf("example API must be featured with its dependencies: %+v", d)
 			}
-			if d.ID == "gonggong" && (len(d.Dependencies) != 1 || d.Dependencies[0].ID != "mongo") {
-				t.Fatal("Gonggong MongoDB missing")
+			if d.ID != "api" && d.Featured {
+				t.Fatalf("only the example API is featured: %+v", d)
+			}
+			if d.ID == "worker" && (len(d.Dependencies) != 1 || d.Dependencies[0].ID != "mongo") {
+				t.Fatal("Worker MongoDB missing")
+			}
+			if d.URL != "" || d.LegacyURL != "" || d.LegacyHealth != "" || d.LegacyHealthFallback != "" {
+				t.Fatalf("example deployments must not check anything until configured: %+v", d)
 			}
 		}
 		if !reflect.DeepEqual(labels, wantLabels[i]) {
@@ -59,29 +65,18 @@ func TestMonitoringInventory(t *testing.T) {
 	}
 }
 func TestDeploymentEnvironmentIsolation(t *testing.T) {
-	useMonitoring(t)
-	t.Setenv("ENV_GG_DEV_API_URL", "https://legacy.example/health")
-	t.Setenv("DEPLOY_STAGING_GONGGONG_URL", "https://stage.example")
-	t.Setenv("DEPLOY_LIVE_GONGGONG_URL", "https://live.example")
-	var live, staging deploymentConfig
-	for _, e := range monitoring.Environments {
-		for _, d := range e.Deployments {
-			if d.ID == "gonggong" {
-				if e.ID == "live" {
-					live = d
-				} else {
-					staging = d
-				}
-			}
-		}
-	}
+	t.Setenv("LEGACY_STAGING_HEALTH_URL", "https://legacy.example/health")
+	t.Setenv("DEPLOY_STAGING_WORKER_URL", "https://stage.example")
+	t.Setenv("DEPLOY_LIVE_WORKER_URL", "https://live.example")
+	live := deploymentConfig{ID: "worker", URLEnv: "DEPLOY_LIVE_WORKER_URL", HealthEnv: "DEPLOY_LIVE_WORKER_HEALTH_URL"}
+	staging := deploymentConfig{ID: "worker", URLEnv: "DEPLOY_STAGING_WORKER_URL", HealthEnv: "DEPLOY_STAGING_WORKER_HEALTH_URL", LegacyHealth: "LEGACY_STAGING_HEALTH_URL"}
 	if live.openURL() != "https://live.example" || live.healthURL() != "" {
 		t.Fatalf("live picked up staging: %+v", live)
 	}
 	if staging.openURL() != "https://stage.example" || staging.healthURL() != "https://legacy.example/health" {
 		t.Fatal("staging fallback failed")
 	}
-	t.Setenv("DEPLOY_STAGING_GONGGONG_HEALTH_URL", "")
+	t.Setenv("DEPLOY_STAGING_WORKER_HEALTH_URL", "")
 	if staging.healthURL() != "" {
 		t.Fatal("explicit blank must disable legacy fallback")
 	}
@@ -328,7 +323,7 @@ func TestDeploymentKinds(t *testing.T) {
 	for _, e := range monitoring.Environments {
 		for _, d := range e.Deployments {
 			want := "website"
-			if d.ID == "spreadaot_api" || d.ID == "gonggong" || d.ID == "ntfy" || d.ID == "nats" {
+			if d.ID == "api" || d.ID == "worker" || d.ID == "ntfy" || d.ID == "nats" {
 				want = "backend"
 			}
 			if d.Kind != want || d.kind() != want {
@@ -408,7 +403,7 @@ func TestStagingNATSIsolation(t *testing.T) {
 
 func TestWebsiteGatusLinks(t *testing.T) {
 	for _, test := range []struct{ group, name, want string }{
-		{"Live", "muxaase", "live_muxaase"}, {"Staging", "muxaase", "staging_muxaase"},
+		{"Live", "example", "live_example"}, {"Staging", "example", "staging_example"},
 		{" Live / Ops & QA ", " Web_api.v2, #1+blue ", "live---ops---qa_web-api-v2---1-blue"},
 	} {
 		if got := gatusEndpointKey(test.group, test.name); got != test.want {

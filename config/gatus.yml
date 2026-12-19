@@ -1,4 +1,4 @@
-# Gatus — uptime checks (ported from sigina). Runs inside the Dragonfly container on
+# Gatus — uptime checks. Runs inside the Dragonfly container on
 # 127.0.0.1:8082; the bridge combines its results on Apps. Slack and Telegram alerts are optional.
 # Docs: https://github.com/TwiN/gatus#configuration
 
@@ -21,7 +21,7 @@ alerting:
       failure-threshold: 3
       success-threshold: 2
 
-# Muxaase-owned Live/Staging endpoints come from monitoring.json at startup;
+# Your Live/Staging endpoints come from the deployment inventory at startup;
 # this server's containers and services from discovery (server.yml, rewritten on change).
 # Render, Modal and Koyeb have their own status pages, shown on Platforms.
 endpoints: []

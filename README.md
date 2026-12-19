@@ -70,7 +70,8 @@ defaults other `${VAR}` references to empty, starts four processes and exits if 
 listeners stay on loopback. `/ping` is public for host health checks. `/gatus/`, its assets, badges and
 APIs require Google login; dashboard pages also retain the Glance password lock.
 
-Gatus checks Muxaase-owned deployments and, on a copy running on a server, every
+Gatus checks your own Live and Staging deployments (listed in `config/monitoring.local.json`, see
+[monitoring](docs/monitoring.md#configuration-and-overrides)) and, on a copy running on a server, every
 container and native service there ([recipe](deploy/server/README.md)); external provider checks are removed.
 Platforms cards continue to show their existing provider status, Render's included. Gatus v5.37.0 is built from a verified pinned source archive, with its Vue frontend compiled for
 `/gatus/` using [`build/gatus-prefix.patch`](build/gatus-prefix.patch). There is no request-time JavaScript

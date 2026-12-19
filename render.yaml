@@ -24,15 +24,7 @@ services:
       - { key: ICS_PUBLIC, sync: false }
       - { key: TODOIST_TOKEN, sync: false }
       - { key: TMDB_TOKEN, sync: false }
-      # own deployments (blank hides the check)
-      - { key: ENV_SAOT_DEV_WEB_URL, sync: false }
-      - { key: ENV_SAOT_DEV_API_URL, sync: false }
-      - { key: ENV_SAOT_DEV_NATS_URL, sync: false }
-      - { key: ENV_SAOT_DEV_MEILI_URL, sync: false }
-      - { key: ENV_GG_DEV_API_URL, sync: false }
-      - { key: ENV_GG_DEV_NTFY_URL, sync: false }
-      - { key: ENV_GRA_DEV_API_URL, sync: false }
-      - { key: ENV_STAGE_API_URL, sync: false }
-      - { key: ENV_PROD_API_URL, sync: false }
+      # own deployments: list them in config/monitoring.json, then add their
+      # DEPLOY_<ENV>_<ID>_URL / _HEALTH_URL values here or in the UI (see .env.example)
       # gatus
       - { key: GATUS_SLACK_WEBHOOK_URL, sync: false }
