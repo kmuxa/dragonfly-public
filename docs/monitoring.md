@@ -30,8 +30,7 @@ The default provider list is exactly the seven categories in `monitoring.json`. 
 `STATUS_BOARD=WISE,BITWARDEN` filters/reorders rows; omit it for the complete inventory.
 An explicitly empty list shows no providers on the dashboard. Internal Gatus checks still use the complete non-news-only inventory and share the same cached measurements. Providers with `newsOnly: true` are excluded even from
 explicit `STATUS_BOARD` selections, but retain their news feed and announcement links. Money shows
-only Wise; Everyday omits Gmail. ABSA, Fidelity, Black Star, IC Wealth, MTN MoMo and Gmail remain news
-sources. Supabase, MongoDB Atlas, AstraDB and Redis Cloud belong to Databases; the remaining Hosting
+Wise; Everyday omits Gmail, which remains a news source. Supabase, MongoDB Atlas, AstraDB and Redis Cloud belong to Databases; the remaining Hosting
 providers belong to Hosting & Compute. Both Dev categories span the page with horizontal service grids. Firebase Cloud Messaging (`FCM`) has its own card and product status link.
 Removed Modal/Koyeb Hosting and Calendar/Slack Everyday
 rows are absent; the Modal/Koyeb deployment tooling and mirror checks remain. Storage keeps account 0 only.
