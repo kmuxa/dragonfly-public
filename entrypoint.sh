@@ -55,6 +55,9 @@ export OAUTH2_PROXY_REVERSE_PROXY=true
 export OAUTH2_PROXY_COOKIE_SECURE=${OAUTH2_PROXY_COOKIE_SECURE:-true}
 export OAUTH2_PROXY_COOKIE_EXPIRE=${OAUTH2_PROXY_COOKIE_EXPIRE:-168h}
 export OAUTH2_PROXY_COOKIE_REFRESH=1h
+# Stopping a home lab container waits out its stop grace period, and a disk
+# prune can take a minute; the gateway's own proxies still time out in 15s.
+export OAUTH2_PROXY_UPSTREAM_TIMEOUT=${OAUTH2_PROXY_UPSTREAM_TIMEOUT:-150s}
 export OAUTH2_PROXY_SKIP_PROVIDER_BUTTON=true
 export OAUTH2_PROXY_SILENCE_PING_LOGGING=true
 
