@@ -380,13 +380,14 @@ verify() {
     warn "Dragonfly can't read monitoring.json; fixing its permissions (it holds no secrets)"
     chmod a+r "$SERVICES_DIR/monitoring.json" || warn "run: chmod a+r $SERVICES_DIR/monitoring.json"
   fi
-  line=$(grep -E 'home lab (checks updated|inventory .* (unavailable|rejected))' <<<"$logs" | tail -n 1 | sed 's/^[0-9/]* [0-9:]* //')
+  line=$(grep -E 'home lab (checks updated|inventory .* (unavailable|rejected))' <<<"$logs" | tail -n 1 | sed 's/^[0-9/]* [0-9:]* //') || true
   if [[ $line == *updated* ]]; then
     ok "${line/checks updated: /checks: }"
   elif [[ -n $line ]]; then
     warn "$line"
   fi
-  grep -o 'ignoring check .*' <<<"$logs" | sort -u | while IFS= read -r line; do warn "home lab inventory: $line"; done
+  # grep finds nothing when all is well; under pipefail that must not end the script.
+  { grep -o 'ignoring check .*' <<<"$logs" || true; } | sort -u | while IFS= read -r line; do warn "home lab inventory: $line"; done
   if grep -q 'configuredProviders=\[[^]]*telegram' <<<"$logs"; then
     ok "Telegram alerts active"
   fi
@@ -434,7 +435,7 @@ show_status() {
   verify
   local failing
   failing=$(compose logs --since 10m --no-log-prefix 2>&1 | grep 'watchdog.executeEndpoint.*success=false' |
-    sed -n 's/.*group=\([^;]*\); endpoint=\([^;]*\);.*/\1 · \2/p' | sort -u)
+    sed -n 's/.*group=\([^;]*\); endpoint=\([^;]*\);.*/\1 · \2/p' | sort -u) || true
   if [[ -n $failing ]]; then
     warn "failing checks in the last 10 minutes:"
     sed 's/^/      /' <<<"$failing"
