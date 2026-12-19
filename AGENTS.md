@@ -24,6 +24,8 @@ Run these from the repository root unless indicated:
 
 ## Coding Style & Naming Conventions
 
+Dragonfly is published as a public repository, so it must work for most users: decide defaults, requirements, messages and docs by what works on any Linux server, not by one machine's setup, distribution, hostnames, ports or other installed apps. Detect and let users override instead of hard-coding; it's fine to say what it has been tested on (Linux servers).
+
 Use two-space indentation for YAML, CSS, and shell, four spaces for Python, and `gofmt` formatting for Go. No dedicated lint configuration is checked in.
 
 Use lowercase, hyphenated page filenames and slugs, such as `third-parties.yml`. New page files start with `- name:`; register them under `pages:` in `config/glance.yml` and add matching accent selectors in `assets/dragonfly.css`. Keep custom CSS classes under the existing `df-` prefix.

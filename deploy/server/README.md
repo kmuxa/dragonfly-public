@@ -15,8 +15,9 @@ checks you add.
 
 ## Install
 
-You need an Ubuntu server (24.04 or 26.04) with Docker from Docker's repository (Compose 2.30 or
-newer), `python3` (Ubuntu includes it) and, ideally, Tailscale. As your normal user (not root, not sudo):
+You need a Linux server with systemd, Docker Engine from Docker's repository (Compose 2.30 or
+newer), `curl`, `openssl`, `python3` and, ideally, Tailscale. It has been tested on Linux servers.
+As your normal user (not root, not sudo):
 
 ```bash
 git clone https://github.com/kmuxa/dragonfly-public.git ~/dragonfly && ~/dragonfly/install.sh
@@ -261,7 +262,7 @@ Settings:
 | `.env` | `CONTROL_PROTECT` | optional: more container names or images to protect, comma-separated |
 | `deploy/server/.env` | `DOCKER_PROXY_NETWORK` | the proxy's internal network, default `docker-proxy` (the installer creates it) |
 | `.env` | `BESZEL_URL`, `DOZZLE_URL` | optional: Metrics (Beszel) and Logs (Dozzle) links on each row; when blank, Logs is `/logs` if Dragonfly serves Dozzle (below), otherwise the `url` of the manifest whose `role` is `metrics` or `logs` |
-| `deploy/server/.env` | `LOGS_NETWORK`, `LOGS_UPSTREAM` | Dozzle's internal network, default `dragonfly-logs` (the installer creates it), and Dozzle's address on it, which the installer finds |
+| `deploy/server/.env` | `LOGS_NETWORK`, `LOGS_UPSTREAM` | Dozzle's internal network, default `dragonfly-logs` (the installer creates it), and Dozzle's address on it: the installer finds it (`http://<service>:8080`) when blank; set it by hand for another name or port |
 
 `./install.sh` and `./install.sh --status` check that the proxy answers. If it doesn't, they print
 what to do and carry on; everything else works without it.
@@ -292,7 +293,8 @@ networks:
     external: true
 ```
 
-Start Dozzle, then run `./install.sh` again: it finds Dozzle on the network and sets
-`LOGS_UPSTREAM` (`http://dozzle:8080`). Its manifest's `healthUrl` is
-`http://dozzle:8080/logs/healthcheck`, with `"network": "dragonfly-logs"`. If Dozzle was shared
-over Tailscale before, stop that: `sudo tailscale serve --https=8888 off`.
+Use your `LOGS_NETWORK` if you changed it. Start Dozzle, then run `./install.sh` again: it finds
+Dozzle on the network and sets `LOGS_UPSTREAM` (for the service above, `http://dozzle:8080`). A
+manifest for Dozzle would use `"healthUrl": "http://dozzle:8080/logs/healthcheck"` and
+`"network": "dragonfly-logs"`. Remove any other way in that Dozzle had before, such as a published
+port or a reverse proxy, since anyone who reaches Dozzle directly can claim to be any user.

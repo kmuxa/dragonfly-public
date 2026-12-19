@@ -114,7 +114,8 @@ local containers are needed. Leave Colima running while using the dashboard.
 
 ## Install on a server of your own (one command)
 
-On an Ubuntu server with Docker (Compose 2.30 or newer) and, ideally, Tailscale, as your normal user:
+On a Linux server with systemd and Docker (Compose 2.30 or newer) and, ideally, Tailscale, as your
+normal user (tested on Linux servers; see [requirements](deploy/server/README.md#install)):
 
 ```bash
 git clone https://github.com/kmuxa/dragonfly-public.git ~/dragonfly && ~/dragonfly/install.sh

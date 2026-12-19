@@ -134,15 +134,15 @@ load_settings() {
 preflight() {
   [[ $(uname -s) == Linux ]] || die "run this on the server, for example: ssh -t SERVER '~/dragonfly/install.sh'"
   ((EUID != 0)) || die "run this as your normal user, not with sudo (it asks for sudo when it needs it)"
-  command -v docker >/dev/null || die "Docker is not installed: see https://docs.docker.com/engine/install/ubuntu/"
+  command -v docker >/dev/null || die "Docker is not installed: see https://docs.docker.com/engine/install/"
   docker info >/dev/null 2>&1 || die "can't reach Docker. Are you in the docker group? If you were just added, log out and back in."
   local v
-  v=$(docker compose version --short 2>/dev/null) || die "the Docker Compose plugin is missing: sudo apt install docker-compose-plugin"
+  v=$(docker compose version --short 2>/dev/null) || die "the Docker Compose plugin is missing: install docker-compose-plugin with your package manager (https://docs.docker.com/compose/install/linux/)"
   v=${v#v}
   [[ $(printf '%s\n%s\n' "$MIN_COMPOSE" "$v" | sort -V | head -n 1) == "$MIN_COMPOSE" ]] ||
-    die "Docker Compose $v is too old; $MIN_COMPOSE or newer is needed. Install Docker from Docker's repository: https://docs.docker.com/engine/install/ubuntu/"
-  command -v curl >/dev/null || die "curl is missing: sudo apt install curl"
-  command -v openssl >/dev/null || die "openssl is missing: sudo apt install openssl"
+    die "Docker Compose $v is too old; $MIN_COMPOSE or newer is needed. Install Docker from Docker's repository: https://docs.docker.com/engine/install/"
+  command -v curl >/dev/null || die "curl is missing: install it with your package manager"
+  command -v openssl >/dev/null || die "openssl is missing: install it with your package manager"
   if ((SERVE)) && tailscale_up; then
     DNS_NAME=$(tailscale status --json | sed -n 's/.*"DNSName": *"\([^"]*\)\.".*/\1/p' | sed -n 1p)
   fi
@@ -339,7 +339,8 @@ manifest_networks() {
 
 # What Dragonfly watches here: every container (through its socket proxy),
 # and the service manifests that installers drop into SERVICES_DIR.
-# Dozzle's address on LOGS_NETWORK (http://SERVICE:8080), if it is there.
+# Dozzle's address on LOGS_NETWORK, if it is there: http://SERVICE:8080, its
+# Compose service name (or container name) and Dozzle's default port.
 logs_upstream() {
   local id
   for id in $(docker network inspect -f '{{range $id, $c := .Containers}}{{$id}} {{end}}' "$LOGS_NETWORK" 2>/dev/null); do
@@ -386,13 +387,13 @@ configure_server() {
   elif [[ $(docker network inspect -f '{{.Internal}}' "$LOGS_NETWORK") != true ]]; then
     warn "the Docker network \"$LOGS_NETWORK\" is not internal; recreate it with: docker network create --internal $LOGS_NETWORK"
   fi
+  # LOGS_UPSTREAM set by hand wins (another name or port); otherwise find Dozzle.
   local logs
-  logs=$(logs_upstream)
+  logs=$(env_get "$COMPOSE_ENV" LOGS_UPSTREAM)
+  [[ -n $logs ]] || logs=$(logs_upstream)
   if [[ -n $logs ]]; then
     env_put "$COMPOSE_ENV" LOGS_UPSTREAM "$logs"
-    ok "Logs: Dozzle at $(env_get "$ENV_FILE" PUBLIC_URL)/logs/, behind Google login"
-  elif [[ -n $(env_get "$COMPOSE_ENV" LOGS_UPSTREAM) ]]; then
-    warn "no Dozzle on the \"$LOGS_NETWORK\" network, but LOGS_UPSTREAM is set in $COMPOSE_ENV; blank it if Dozzle is gone"
+    ok "Logs: Dozzle ($logs) at $(env_get "$ENV_FILE" PUBLIC_URL)/logs/, behind Google login"
   fi
   env_put "$COMPOSE_ENV" SERVER_NAME "$SERVER"
   env_put "$COMPOSE_ENV" SERVICES_DIR "$SERVICES_DIR"
@@ -408,7 +409,7 @@ configure_server() {
 # container's sight. A user timer checks the ones the manifests name, every
 # minute, and writes the answers to FACTS_DIR/facts.json for Dragonfly.
 configure_facts() {
-  command -v python3 >/dev/null || { warn "python3 is missing, so native services can't be checked: sudo apt install python3"; return 0; }
+  command -v python3 >/dev/null || { warn "python3 is missing, so native services can't be checked: install it with your package manager"; return 0; }
   systemctl --user show-environment >/dev/null 2>&1 || { warn "no systemd user session, so native services can't be checked"; return 0; }
   mkdir -p "$UNIT_DIR"
   cat >"$UNIT_DIR/$FACTS_UNIT.service" <<UNIT
