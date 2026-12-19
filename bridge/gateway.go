@@ -74,7 +74,7 @@ func newGateway(glance, gatus *url.URL, ctl *containerControl) http.Handler {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"todo": getTodoSnapshot(), "gse": getGSESnapshot()})
 	})
-	// Home lab container control: plain HTML forms post here and are sent back
+	// Container control: plain HTML forms post here and are sent back
 	// to the page they came from. Off (404) without DOCKER_PROXY_URL.
 	controlRoute := func(act func(ctx context.Context, r *http.Request) (string, error)) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {

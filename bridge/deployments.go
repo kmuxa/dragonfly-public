@@ -74,7 +74,7 @@ func loadDeployments() []deploymentEnvironment {
 		}
 	}
 	wg.Wait()
-	return append(out, loadOthers(gatus, currentHomelab()))
+	return append(out, loadOthers(gatus, currentServer()))
 }
 func loadDeployment(environment string, d deploymentConfig, gatus []gatusStatus) deploymentStatus {
 	s := deploymentStatus{Kind: d.kind(), Environment: environment, Dependencies: []serviceStatus{}, serviceStatus: serviceStatus{Name: d.ID, Label: d.Label, IconURL: iconURL(d.Icon), SignIn: d.openURL(), Status: safeURL(os.Getenv(d.StatusEnv)), StatusLabel: "Status", State: "unknown", MeasurementSource: "unconfigured", Description: "Unconfigured: set " + d.URLEnv + " or " + d.HealthEnv}}

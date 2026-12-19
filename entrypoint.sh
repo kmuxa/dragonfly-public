@@ -40,8 +40,9 @@ if [ -d "$GATUS_CUSTOM_DIR" ]; then
     [ -f "$f" ] && cp "$f" "$GATUS_CONFIG_PATH/custom/"
   done
 fi
-# Writes deployments.yml, and homelab.yml from HOMELAB_INVENTORY; the bridge
-# server then rewrites homelab.yml whenever the inventory changes.
+# Writes deployments.yml, and server.yml from what runs on this server
+# (containers, service manifests, host facts); the bridge server then rewrites
+# server.yml whenever that changes.
 "$BIN_DIR/bridge" -gatus-config "$GATUS_CONFIG_PATH/deployments.yml"
 
 # 4. oauth2-proxy: Google login, only the listed emails get in.
@@ -55,7 +56,7 @@ export OAUTH2_PROXY_REVERSE_PROXY=true
 export OAUTH2_PROXY_COOKIE_SECURE=${OAUTH2_PROXY_COOKIE_SECURE:-true}
 export OAUTH2_PROXY_COOKIE_EXPIRE=${OAUTH2_PROXY_COOKIE_EXPIRE:-168h}
 export OAUTH2_PROXY_COOKIE_REFRESH=1h
-# Stopping a home lab container waits out its stop grace period, and a disk
+# Stopping a container waits out its stop grace period, and a disk
 # prune can take a minute; the gateway's own proxies still time out in 15s.
 export OAUTH2_PROXY_UPSTREAM_TIMEOUT=${OAUTH2_PROXY_UPSTREAM_TIMEOUT:-150s}
 export OAUTH2_PROXY_SKIP_PROVIDER_BUTTON=true

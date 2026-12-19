@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -53,7 +54,6 @@ func main() {
 	if err != nil {
 		log.Fatalf("monitoring configuration: %v", err)
 	}
-	inventory := os.Getenv("HOMELAB_INVENTORY")
 	// Container control is off unless DOCKER_PROXY_URL names a socket proxy.
 	if raw := os.Getenv("DOCKER_PROXY_URL"); raw != "" && !*providersOnly {
 		if control, err = newContainerControl(raw); err != nil {
@@ -67,14 +67,8 @@ func main() {
 		if err := writeGatusDeployments(*gatusOutput); err != nil {
 			log.Fatal(err)
 		}
-		// Gatus starts with the current home lab checks; the server keeps them current.
-		w := homelabWatcher{output: filepath.Join(filepath.Dir(*gatusOutput), homelabFile)}
-		if inventory != "" {
-			w.inventory = inventory
-			w.sync()
-		} else {
-			w.write(nil)
-		}
+		// Gatus starts with the server's current checks; the server keeps them current.
+		newServerWatcher(filepath.Join(filepath.Dir(*gatusOutput), serverFile)).sync(context.Background())
 		return
 	}
 	addr := envOr("BRIDGE_ADDR", "127.0.0.1:7801")
@@ -96,16 +90,17 @@ func main() {
 		}
 		// Warm and refresh Home snapshots without delaying listener startup.
 		startHomeSnapshots()
-		if inventory != "" {
+		if serverEnabled() {
 			// Without a Gatus config directory, only the page's Others rows are kept.
-			w := &homelabWatcher{inventory: inventory}
+			output := ""
 			if dir := os.Getenv("GATUS_CONFIG_PATH"); dir != "" {
 				if info, err := os.Stat(dir); err == nil && info.IsDir() {
-					w.output = filepath.Join(dir, homelabFile)
+					output = filepath.Join(dir, serverFile)
 				}
 			}
-			go w.run(nil)
+			go newServerWatcher(output).run(nil)
 		}
+		http.HandleFunc("GET /probe/{kind}/{name}", handleProbe)
 	}
 	http.HandleFunc("/status", handleStatus)
 	http.HandleFunc("/status/providers/", handleProviderStatus)

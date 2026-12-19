@@ -6,7 +6,7 @@ running from one Docker image on Render and Modal (Koyeb optional). Phone-first.
 | Page | What's on it | Accent |
 |---|---|---|
 | **Home** | search, clock, runtime-visible CPU/memory/root disk, calendar, my events, todo, remote jobs, reads (AI · code · tech · business · education · jobs), Social · AI voices, videos, new TV by genre, GSE + global markets, scripture of the day | theme palette |
-| **Muxaase** | Live, Staging and Others tabs (home lab apps, Dragonfly mirrors, your own checks); Websites before Backend, full-width Spreadaot dependencies, compact backend row, Status actions, Open Gatus | theme palette |
+| **Muxaase** | Live, Staging and Others tabs (everything running on the server: containers and native services, Dragonfly mirrors, your own checks); Websites before Backend, full-width Spreadaot dependencies, compact backend row, Status actions, Open Gatus | theme palette |
 | **Third Parties** (`/services`) | Dev (Hosting & Compute, Databases), General (Money, Security, AI, Storage, Everyday), then Media | theme palette |
 
 Search on every page indexes the authenticated dashboard's widget names, loaded article titles and
@@ -70,8 +70,8 @@ defaults other `${VAR}` references to empty, starts four processes and exits if 
 listeners stay on loopback. `/ping` is public for host health checks. `/gatus/`, its assets, badges and
 APIs require Google login; dashboard pages also retain the Glance password lock.
 
-Gatus checks Muxaase-owned deployments, Dragonfly mirrors and, on the home lab copy, every app in the
-home lab inventory ([recipe](deploy/homelab/README.md)); external provider checks are removed.
+Gatus checks Muxaase-owned deployments, Dragonfly mirrors and, on a copy running on a server, every
+container and native service there ([recipe](deploy/server/README.md)); external provider checks are removed.
 Third Parties cards continue to show their existing provider status. Gatus v5.37.0 is built from a verified pinned source archive, with its Vue frontend compiled for
 `/gatus/` using [`build/gatus-prefix.patch`](build/gatus-prefix.patch). There is no request-time JavaScript
 rewriting. Muxaase refreshes deployment content every minute while visible; checks run every two
@@ -112,10 +112,9 @@ Invalid config → the container exits and prints the line at fault.
 Stop the app with `docker stop dragonfly-local`. On macOS, run `colima stop` when no other
 local containers are needed. Leave Colima running while using the dashboard.
 
-## Install on a home lab server (one command)
+## Install on a server of your own (one command)
 
-On an Ubuntu server set up with [kmuxa/homelab](https://github.com/kmuxa/homelab) (Docker and
-Tailscale), as your normal user:
+On an Ubuntu server with Docker (Compose 2.30 or newer) and, ideally, Tailscale, as your normal user:
 
 ```bash
 git clone https://github.com/kmuxa/dragonfly-public.git ~/dragonfly && ~/dragonfly/install.sh
@@ -124,16 +123,20 @@ git clone https://github.com/kmuxa/dragonfly-public.git ~/dragonfly && ~/dragonf
 It asks only for what it needs: your Google OAuth client (with the exact redirect URI to add), the
 Google accounts allowed in, a dashboard password, and optionally a Telegram bot token for alerts.
 It generates the other secrets, builds the image, starts it, shares it on your tailnet at
-`https://<server>.<tailnet>.ts.net:8882` and tells you what to do next. Every home lab app the home
-lab's `services/install.sh` installs then appears under **Muxaase › Others** within a minute.
-**Muxaase › Top consumers** shows every container's RAM and CPU, new ones included, and stops,
-starts and restarts them through Dragonfly's own locked-down socket proxy; the dashboard, tailnet,
-DNS and metrics containers are protected ([container control](deploy/homelab/README.md#container-control)). Safe to run again; `--status`, `--update`, `--telegram` and `--remove` cover the rest.
-See [deploy/homelab](deploy/homelab/README.md) for details.
+`https://<server>.<tailnet>.ts.net:8882` and tells you what to do next.
+
+Everything that runs on the server then appears under **Muxaase › Others** within a minute, with
+nothing to restart. That covers every container, however it was started, and every native service
+that an installer describes in a [service manifest](deploy/server/README.md#service-manifests)
+(`~/.config/services.d/*.json`). Services meant to run all the time alert when they go down.
+**Muxaase › Top consumers** shows every container's RAM and CPU, and stops, starts and restarts them
+through Dragonfly's own locked-down socket proxy; the dashboard, tailnet, DNS and metrics containers
+are protected ([container control](deploy/server/README.md#container-control)). Safe to run again;
+`--status`, `--update`, `--telegram` and `--remove` cover the rest. See [deploy/server](deploy/server/README.md).
 
 **Updating:** `cd ~/dragonfly && ./install.sh --update` pulls the latest code, rebuilds and restarts.
 Your `.env` settings and custom checks are kept; only the Gatus check history starts fresh. See
-[Updating](deploy/homelab/README.md#updating).
+[Updating](deploy/server/README.md#updating).
 
 ## Deploy to the cloud
 

@@ -1,37 +1,41 @@
-# The whole Dragonfly dashboard on the home lab server. It joins the home lab's
-# Docker network so Gatus can reach each app's healthUrl, and watches the
-# inventory that the home lab's services/install.sh writes. Its own socket
-# proxy, on an internal network, lets it list containers and stop, start and
-# restart them; Dragonfly itself never mounts the Docker socket. Set up and run
-# by ../../install.sh, which writes this folder's .env (paths, port, docker
-# group, profiles). See README.md.
-name: dragonfly-homelab
+# The whole Dragonfly dashboard on a server of your own. It lists every
+# container through its own socket proxy, reads the service manifests that
+# installers drop into SERVICES_DIR, and reads the host facts that
+# dragonfly-facts.timer writes, so Muxaase › Others shows everything that runs
+# here. It joins MONITOR_NETWORK so Gatus can reach health URLs by container
+# name. Dragonfly itself never mounts the Docker socket. Set up and run by
+# ../../install.sh, which writes this folder's .env (paths, network, port,
+# docker group, profiles). See README.md.
+name: dragonfly
 
 services:
   dragonfly:
     build:
       context: ../..
-    image: dragonfly:homelab
+    image: dragonfly:server
     env_file:
       - path: ../../.env
         format: raw
     environment:
-      HOMELAB_INVENTORY: /homelab/monitoring.json
-      # Container control through the socket proxy below. Set
+      SERVER_NAME: ${SERVER_NAME:-This server}
+      SERVICES_DIR: /services.d
+      FACTS_FILE: /facts/facts.json
+      # Container control and discovery through the socket proxy below. Set
       # DOCKER_PROXY_URL= (blank) in this folder's .env, then run ../../install.sh,
       # to turn it off.
       DOCKER_PROXY_URL: ${DOCKER_PROXY_URL-http://socket-proxy:2375}
       # Which containers were stopped from the dashboard, kept across restarts.
       CONTROL_STATE_FILE: /app/state/stopped.json
     volumes:
-      # The folder, not the file: install.sh may replace the file, and a single-file
+      # Folders, not files: an installer may replace a file, and a single-file
       # bind mount would keep showing the old copy.
-      - ${HOMELAB_SERVICES_DIR:-${HOME}/homelab/services}:/homelab:ro
+      - ${SERVICES_DIR:-${HOME}/.config/services.d}:/services.d:ro
+      - ${FACTS_DIR:-${HOME}/.local/state/dragonfly}:/facts:ro
       # Your own Gatus checks (*.yml), copied in at startup; never overwritten.
       - ./custom:/app/config/gatus.d:ro
       - state:/app/state
     networks:
-      - homelab
+      - monitor
       # Internal: reaches only the socket proxy, which lets in only "dragonfly".
       - docker-proxy
     ports:
@@ -72,9 +76,9 @@ services:
     restart: unless-stopped
 
 networks:
-  homelab:
+  monitor:
     external: true
-    name: ${HOMELAB_NETWORK:-homelab}
+    name: ${MONITOR_NETWORK:-services}
   docker-proxy:
     external: true
     name: ${DOCKER_PROXY_NETWORK:-docker-proxy}

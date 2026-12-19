@@ -7,9 +7,9 @@ Dragonfly is a personal Glance dashboard behind Google authentication. `entrypoi
 - `config/glance.yml`: shared settings and page includes.
 - `config/pages/`: Home, Third Parties (`services`), and Muxaase YAML layouts. Muxaase shows Live, Staging and Others as tabs.
 - `assets/`: dashboard CSS, branding images, and icons.
-- `bridge/`: independent Go module converting ICS feeds into JSON; calendar, provider, news, deployment, and container-control tests live in `*_test.go`, with fixtures in `testdata/`.
+- `bridge/`: independent Go module converting ICS feeds into JSON; calendar, provider, news, deployment, server-discovery, and container-control tests live in `*_test.go`, with fixtures in `testdata/`.
 - `config/monitoring.json`: non-secret provider inventory, environment-specific deployments, dependency mappings, and news sources.
-- `Dockerfile`, `render.yaml`, and `deploy/`: container build and Render, Koyeb, and Modal deployment configuration; `install.sh` sets up and runs the dashboard on the home lab server from `deploy/homelab/`, watching the home lab inventory (`HOMELAB_INVENTORY`) and setting up Telegram alerts. Check it with `shellcheck -S warning install.sh`.
+- `Dockerfile`, `render.yaml`, and `deploy/`: container build and Render, Koyeb, and Modal deployment configuration; `install.sh` sets up and runs the dashboard on a server of your own from `deploy/server/`: it discovers every container, reads service manifests (`~/.config/services.d/*.json`), installs the `dragonfly-facts.timer` host timer (`deploy/server/facts.py`) for native services, and sets up Telegram alerts. Check it with `shellcheck -S warning install.sh`.
 
 ## Build, Test, and Development Commands
 
@@ -40,7 +40,7 @@ The existing commit uses a short imperative subject: `Add personal Glance dashbo
 
 ## Publishing to the public repository
 
-Home lab servers install and update from `kmuxa/dragonfly-public` (`./install.sh --update` pulls its `main`). Its history is separate from this repository's: the files match `dev`, but no commits are shared. Locally it is the `public` remote, tracked by the `public-main` branch. After `dev` is pushed, publish the new `dev` commits by cherry-picking them, then check that nothing differs:
+Servers install and update from `kmuxa/dragonfly-public` (`./install.sh --update` pulls its `main`). Its history is separate from this repository's: the files match `dev`, but no commits are shared. Locally it is the `public` remote, tracked by the `public-main` branch. After `dev` is pushed, publish the new `dev` commits by cherry-picking them, then check that nothing differs:
 
 ```bash
 git fetch public && git checkout public-main && git merge --ff-only public/main

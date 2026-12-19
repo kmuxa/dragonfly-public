@@ -52,7 +52,7 @@ ENTRYPOINT ["/app/generate-checks.sh"]
 FROM alpine:3.24
 # Modal needs to install its runtime into the image, so it builds with RUN_AS=root.
 ARG RUN_AS=dragonfly
-# /app/state seeds the home lab's state volume, so the runtime user can write it.
+# /app/state seeds the server's state volume, so the runtime user can write it.
 RUN apk add --no-cache ca-certificates tzdata \
  && adduser -D -H dragonfly \
  && mkdir -p /app/state && chown dragonfly /app/state

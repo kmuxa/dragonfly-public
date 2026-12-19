@@ -2,6 +2,5 @@
 *.local.yml
 .DS_Store
 __pycache__/
-deploy/homelab/custom/*.yml
-deploy/homelab/no-inventory/
-deploy/homelab/.build.log
+deploy/server/custom/*.yml
+deploy/server/.build.log

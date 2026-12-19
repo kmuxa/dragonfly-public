@@ -238,7 +238,7 @@ html[data-scheme="light"] .df-row-icon-flat { filter: none; }
 .df-search input::placeholder { color: var(--color-text-subdue); opacity: 1; }
 html[data-scheme="light"] .df-search input { color-scheme: light; }
 
-/* ── Home lab container control (Muxaase › Top consumers) ─────────── */
+/* ── Container control (Muxaase › Top consumers) ─────────── */
 /* Off without DOCKER_PROXY_URL (cloud copies): hide the whole widget. */
 .df-containers-widget:has(.df-containers-off) { display: none; }
 .df-containers {

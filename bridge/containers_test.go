@@ -14,11 +14,11 @@ import (
 	"time"
 )
 
-// documentedAllowlist reads the socket-proxy allowlist from the home lab
+// documentedAllowlist reads the socket-proxy allowlist from the server
 // compose.yml, so the fake Docker API refuses exactly what the real proxy would.
 func documentedAllowlist(t *testing.T) map[string]*regexp.Regexp {
 	t.Helper()
-	raw, err := os.ReadFile("../deploy/homelab/compose.yml")
+	raw, err := os.ReadFile("../deploy/server/compose.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,6 +34,7 @@ func documentedAllowlist(t *testing.T) map[string]*regexp.Regexp {
 
 type fakeContainer struct {
 	id, name, image, state string
+	restart                string
 	labels                 map[string]string
 	memory, nanoCPUs       int64
 	memUsed                uint64
@@ -53,7 +54,7 @@ func newFakeDocker(t *testing.T) (*fakeDocker, *httptest.Server) {
 	f := &fakeDocker{t: t, containers: []*fakeContainer{
 		{id: "aaaaaaaaaaaa1111", name: "immich", image: "ghcr.io/immich-app/immich-server", state: "running", memory: 512 << 20, nanoCPUs: 1e9, memUsed: 100 << 20, cpuDelta: 50,
 			labels: map[string]string{controlLabel: "true", urlLabel: "https://beszel.example.ts.net:8090"}},
-		{id: "bbbbbbbbbbbb2222", name: "jellyfin", image: "jellyfin/jellyfin", state: "running", memUsed: 900 << 20, cpuDelta: 200,
+		{id: "bbbbbbbbbbbb2222", name: "jellyfin", image: "jellyfin/jellyfin", state: "running", memUsed: 900 << 20, cpuDelta: 200, restart: "unless-stopped",
 			labels: map[string]string{controlLabel: "true", urlLabel: "javascript:alert(1)", "com.docker.compose.service": "media", checkLabel: "jellyfin,media-check"}},
 		{id: "cccccccccccc3333", name: "diun", image: "crazymax/diun", state: "exited",
 			labels: map[string]string{controlLabel: "true"}},
@@ -98,7 +99,7 @@ func newFakeDocker(t *testing.T) (*fakeDocker, *httptest.Server) {
 			switch parts[2] {
 			case "json":
 				json.NewEncoder(w).Encode(map[string]any{"Id": c.id, "Name": "/" + c.name, "State": map[string]any{"Status": c.state, "Running": c.state == "running"},
-					"Config": map[string]any{"Image": c.image, "Labels": c.labels}, "HostConfig": map[string]any{"Memory": c.memory, "NanoCpus": c.nanoCPUs}})
+					"Config": map[string]any{"Image": c.image, "Labels": c.labels}, "HostConfig": map[string]any{"Memory": c.memory, "NanoCpus": c.nanoCPUs, "RestartPolicy": map[string]any{"Name": c.restart}}})
 			case "stats":
 				if r.URL.Query().Get("stream") != "false" {
 					t.Error("stats must not stream")
@@ -380,24 +381,27 @@ func TestControlRoutesRefuseBeforeActing(t *testing.T) {
 	}
 }
 
-func TestControlStopStartAndHomelabChecks(t *testing.T) {
+func TestControlStopStartAndServerChecks(t *testing.T) {
 	docker, server := newFakeDocker(t)
 	ctl, kicks := newTestControl(t, server.URL)
 	glance, _ := glanceStub(t)
 	gateway := newGateway(glance, glance, ctl)
-	inv, err := readHomelab("testdata/homelab.json")
-	if err != nil {
-		t.Fatal(err)
+	manifests := []serviceManifest{
+		{Schema: 1, ID: "beszel", HealthURL: "http://beszel:8090/api/health"},
+		{Schema: 1, ID: "jellyfin", HealthURL: "http://jellyfin:8096/health"},
+		{Schema: 1, ID: "media-check", HealthURL: "http://media:1/"},
 	}
-	inv.Services = append(inv.Services, homelabService{ID: "jellyfin", HealthURL: "http://jellyfin:8096/health"}, homelabService{ID: "media-check", HealthURL: "http://media:1/"})
+	rows := func() []serverService {
+		return buildServer(nil, manifests, stoppedChecks(), &dnsCheck{"1.1.1.1", "example.com"})
+	}
 	checks := func() string {
 		var names []string
-		for _, e := range homelabEndpoints(inv) {
+		for _, e := range serverEndpoints(rows()) {
 			names = append(names, e["name"].(string))
 		}
 		return strings.Join(names, ",")
 	}
-	if got := checks(); got != "beszel,jellyfin,media-check,internet" {
+	if got := checks(); got != "beszel,internet,jellyfin,media-check" {
 		t.Fatalf("before: %s", got)
 	}
 
@@ -409,12 +413,12 @@ func TestControlStopStartAndHomelabChecks(t *testing.T) {
 		t.Fatalf("stop by id: %v", posts)
 	}
 	if m, ok := ctl.state.read()["jellyfin"]; !ok || strings.Join(m.Checks, ",") != "jellyfin,media-check" || *kicks == 0 {
-		t.Fatalf("mark with the label's check ids, and rewrite homelab.yml: %+v %d", m, *kicks)
+		t.Fatalf("mark with the label's check ids, and rewrite server.yml: %+v %d", m, *kicks)
 	}
 	if got := checks(); got != "beszel,internet" {
-		t.Fatalf("stopped app's checks leave homelab.yml: %s", got)
+		t.Fatalf("stopped app's checks leave server.yml: %s", got)
 	}
-	others := loadOthers(nil, inv)
+	others := loadOthers(nil, &serverSnapshot{Services: rows()})
 	for _, s := range others.Services {
 		if s.Label == "jellyfin" && (s.MeasurementSource != "none" || !strings.Contains(s.Description, "Stopped from the dashboard")) {
 			t.Fatalf("Others row: %+v", s)
@@ -438,7 +442,7 @@ func TestControlStopStartAndHomelabChecks(t *testing.T) {
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/muxaase" {
 		t.Fatalf("start: %d %q", w.Code, w.Header().Get("Location"))
 	}
-	if len(ctl.state.read()) != 0 || checks() != "beszel,jellyfin,media-check,internet" {
+	if len(ctl.state.read()) != 0 || checks() != "beszel,internet,jellyfin,media-check" {
 		t.Fatalf("starting clears the mark: %v %s", ctl.state.read(), checks())
 	}
 
@@ -564,65 +568,27 @@ func TestFormatBytes(t *testing.T) {
 	}
 }
 
-func TestKickRewritesHomelabChecks(t *testing.T) {
-	_, server := newFakeDocker(t)
-	ctl, _ := newTestControl(t, server.URL)
-	ctl.changed = kickHomelab
-	old := homelabEvery
-	homelabEvery = time.Hour // only the kick may rewrite the file
-	t.Cleanup(func() { homelabEvery = old; setHomelab(nil) })
-	dir := t.TempDir()
-	inventory, output := filepath.Join(dir, "monitoring.json"), filepath.Join(dir, homelabFile)
-	os.WriteFile(inventory, []byte(`{"schema":1,"services":[{"id":"immich","healthUrl":"http://immich:2283/api/server/ping"}]}`), 0600)
-	stop := make(chan struct{})
-	done := make(chan struct{})
-	go func() { (&homelabWatcher{inventory: inventory, output: output}).run(stop); close(done) }()
-	t.Cleanup(func() { close(stop); <-done })
-	waitFor := func(want int) {
-		t.Helper()
-		deadline := time.Now().Add(3 * time.Second)
-		for {
-			if raw, err := os.ReadFile(output); err == nil {
-				var doc struct{ Endpoints []generatedEndpoint }
-				if json.Unmarshal(raw, &doc) == nil && len(doc.Endpoints) == want {
-					return
-				}
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("homelab.yml never had %d checks", want)
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-	}
-	waitFor(1)
-	if _, err := ctl.act(t.Context(), "immich", "stop"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(0)
-	if _, err := ctl.act(t.Context(), "immich", "start"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(1)
-}
-
-func TestContainerLinksFallBackToInventory(t *testing.T) {
-	inv := &homelabInventory{Services: []homelabService{
-		{ID: "Beszel", URL: "https://beszel.lab.ts.net/"},
-		{ID: "dozzle", URL: "https://dozzle.lab.ts.net"},
+func TestContainerLinksFallBackToManifests(t *testing.T) {
+	manifests := []serviceManifest{
+		{ID: "beszel", URL: "https://beszel.lab.ts.net/", Role: "metrics"},
+		{ID: "dozzle", URL: "https://dozzle.lab.ts.net", Role: "logs"},
 		{ID: "notes", URL: "https://notes.lab.ts.net"},
-	}}
+	}
 	c := &containerControl{}
 	if b, d := c.links(nil); b != "" || d != "" {
-		t.Fatalf("no settings, no inventory: %q %q", b, d)
+		t.Fatalf("no settings, no manifests: %q %q", b, d)
 	}
-	if b, d := c.links(inv); b != "https://beszel.lab.ts.net" || d != "https://dozzle.lab.ts.net" {
-		t.Fatalf("from inventory: %q %q", b, d)
+	if b, d := c.links(manifests); b != "https://beszel.lab.ts.net" || d != "https://dozzle.lab.ts.net" {
+		t.Fatalf("from manifest roles: %q %q", b, d)
+	}
+	if b, d := c.links(manifests[2:]); b != "" || d != "" {
+		t.Fatalf("only roles count, never ids: %q %q", b, d)
 	}
 	c = &containerControl{beszel: "https://metrics.example", dozzle: "https://logs.example"}
-	if b, d := c.links(inv); b != "https://metrics.example" || d != "https://logs.example" {
+	if b, d := c.links(manifests); b != "https://metrics.example" || d != "https://logs.example" {
 		t.Fatalf("settings must win: %q %q", b, d)
 	}
-	unsafe := &homelabInventory{Services: []homelabService{{ID: "dozzle", URL: "javascript:alert(1)"}}}
+	unsafe := []serviceManifest{{ID: "dozzle", URL: "javascript:alert(1)", Role: "logs"}}
 	if _, d := (&containerControl{}).links(unsafe); d != "" {
 		t.Fatalf("unsafe url kept: %q", d)
 	}
@@ -662,7 +628,7 @@ func TestProtectedContainers(t *testing.T) {
 		{"1", "proxy", "docker.io/wollomatic/socket-proxy:1", nil, true},
 		{"1", "beszel-beszel-agent-1", "henrygd/beszel-agent:0.21", nil, true},
 		{"1", "adguard-home-adguard-home-1", "sha256:0123", map[string]string{"com.docker.compose.service": "adguard-home"}, true},
-		{"1", "dragonfly-homelab-dragonfly-1", "e6339847697d", map[string]string{"com.docker.compose.project": "dragonfly-homelab"}, true},
+		{"1", "dragonfly-dragonfly-1", "e6339847697d", map[string]string{"com.docker.compose.project": "dragonfly"}, true},
 		{"abcdefabcdef99", "renamed", "whatever", nil, true},
 		{"1", "dragonfly-local", "dragonfly:latest", nil, true},
 		{"1", "cache", "docker.dragonflydb.io/dragonflydb/dragonfly", nil, false},
@@ -693,8 +659,11 @@ func TestImageRepo(t *testing.T) {
 	}
 }
 
-func TestAppURLFromLabelOrInventory(t *testing.T) {
-	inv := &homelabInventory{Services: []homelabService{{ID: "imgproxy", URL: "https://lab.ts.net:8080"}, {ID: "bad", URL: "javascript:x"}}}
+func TestAppURLFromLabelOrManifest(t *testing.T) {
+	inv := []serviceManifest{{ID: "imgproxy", URL: "https://lab.ts.net:8080"}, {ID: "bad", URL: "javascript:x"}, {ID: "android", Container: "redroid", URL: "https://android.example"}}
+	if u := appURL("redroid", nil, inv); u != "https://android.example" {
+		t.Fatalf("by the manifest's container: %q", u)
+	}
 	if u := appURL("imgproxy-imgproxy-1", map[string]string{"com.docker.compose.service": "imgproxy"}, inv); u != "https://lab.ts.net:8080" {
 		t.Fatalf("by Compose service: %q", u)
 	}

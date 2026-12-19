@@ -98,23 +98,44 @@ Keep `GATUS_SLACK_WEBHOOK_URL` configured to retain alerts (three failures, two 
 comma-separated, such as `slack,telegram`; set but blank turns them off. `config/gatus.yml` configures both Slack and Telegram
 (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`); Gatus ignores a blank provider and drops its alerts.
 
-## Others tab and the home lab
+## Others tab and server discovery
 
 Muxaase shows Live, Staging and Others as tabs below the Open Gatus toolbar. Others lists every
-Gatus check that is neither Live nor Staging, grouped by Gatus group: Home lab first, then
-Dragonfly mirrors (Render, Modal, Koyeb from `config/gatus.yml`), then any group of your own.
+Gatus check that is neither Live nor Staging, grouped by Gatus group: the server's own group first
+(`SERVER_NAME`), then other groups that discovered services name, then Dragonfly mirrors (Render,
+Modal, Koyeb from `config/gatus.yml`), then any group of your own.
 
-`HOMELAB_INVENTORY` names the inventory that the home lab's `services/install.sh` writes (schema 1).
-When set, the bridge writes `homelab.yml` next to `deployments.yml` at startup, then checks the file
-every 30 seconds and rewrites `homelab.yml` only when its content changes. Gatus reloads its config
-directory when that happens. Each app with a `healthUrl` gets a 2-minute `[STATUS] == 200` check,
-and each `dns` check a 5-minute `[DNS_RCODE] == NOERROR` check, in group `Home lab`, alerting through
-`HOMELAB_ALERT_TYPE` (default `telegram`). Apps without a `healthUrl` show "No check". Open uses the
-inventory's `url`, and Status links to the Gatus endpoint. Unknown keys are ignored. A different
-`schema`, or a file that doesn't parse, is logged and the previous checks stay. A missing file
-removes them. `healthUrl` addresses resolve only on the home lab's Docker network, so these checks
-run in the copy of Dragonfly on the home lab server ([recipe](../deploy/homelab/README.md)).
-Checks of your own go in `GATUS_CUSTOM_DIR` (default `config/gatus.d`), which no generator writes.
+On a server ([recipe](../deploy/server/README.md)) the bridge discovers what runs there. It looks
+again every 30 seconds, and straight away after a stop or start from Top consumers:
+
+- **Containers**, through the socket proxy (`DOCKER_PROXY_URL`): every running container, every
+  container whose restart policy is `always`, `unless-stopped` or `on-failure`, and every container
+  stopped from the dashboard. Finished one-off jobs are left out, and `svc.control=false` hides a
+  container.
+- **Service manifests**: `*.json` files in `SERVICES_DIR` that installers write and remove. The
+  format is in the [server recipe](../deploy/server/README.md#service-manifests).
+- **Host facts**: `FACTS_FILE`, written every minute by `dragonfly-facts.timer` on the host. It holds
+  the state of every manifest `unit` and the answer of every loopback `healthUrl`, which the
+  container can't reach.
+
+Each row has at most one check, written to `server.yml` next to `deployments.yml`. The file is
+rewritten only when its content changes, and Gatus reloads its config directory when that happens.
+
+- A non-loopback `healthUrl` (manifest) or `svc.health` (label) gets a 2-minute `[STATUS] == 200` check.
+- A unit or a loopback `healthUrl` is checked through the bridge's `/probe/host/<id>` every minute.
+  The probe fails when the unit isn't `active`, the health URL doesn't answer 200, or the host facts
+  are more than 3 minutes old.
+- Any other container is checked through `/probe/container/<name>` every minute. It fails when the
+  container isn't running or Docker reports it unhealthy.
+- `INTERNET_CHECK` (default `1.1.1.1 example.com`) is a 5-minute `[DNS_RCODE] == NOERROR` check.
+
+Checks alert through `SERVER_ALERT_TYPE` (default `telegram`), but only for services that are meant
+to run all the time: containers with restart policy `always` or `unless-stopped`, and manifests with a
+unit or a health URL. `svc.alert` (label) and `alert` (manifest) override this. A stopped container
+that isn't meant to run all the time is shown as stopped, with no check. A container stopped from
+the dashboard has no check until it runs again. Open uses `svc.url` or the manifest's `url`, and
+Status links to the Gatus endpoint. Checks of your own go in `GATUS_CUSTOM_DIR` (default
+`config/gatus.d`), which no generator writes.
 
 ## Legacy deployment fallback table
 
@@ -139,7 +160,7 @@ Existing mirror defaults (`DF_RENDER_URL`, `DF_MODAL_URL`, `DF_KOYEB_URL`) and d
   The provider cache remains five minutes. `latencyMs=0` is meaningful only with `latencyAvailable=true`.
 - `/deployments` returns `environments[]`, each with `id`, `label`, `services[]` and nested `dependencies[]`.
   The last environment is `others`: its services have `kind: check` and a `group`, its `groups[]`
-  give the section order, and `measurementSource: none` marks a home lab app without a check.
+  give the section order, and `measurementSource: none` marks a service without a check.
   Each service includes `kind` (`website` or `backend`); omitted configuration defaults to `website`. Configured websites also return `gatusUrl`, used by the Status action. It uses Gatus’s returned endpoint key, or its pinned v5.37.0 normalization before the first result. Live and Staging keys remain distinct. Open still targets the website; unconfigured checks keep their setup explanation. Muxaase and Veccel use local official SVG favicons from `muxaase.com/favicon.svg` and `veccel.org/favicon.svg`, including Staging.
   It combines matching Gatus name/group results with a fresh backend health response. Its cache is one minute.
   `GATUS_API_URL` defaults to `http://127.0.0.1:8082/api/v1/endpoints/statuses`.

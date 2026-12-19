@@ -20,18 +20,18 @@ import (
 	"time"
 )
 
-// Home lab container control. Dragonfly never mounts the Docker socket: it
-// talks only to a socket proxy that allows container list/inspect/stats,
+// Container control. Dragonfly never mounts the Docker socket: it talks only
+// to a socket proxy that allows container list/inspect/stats,
 // start/stop/restart and image/build-cache prune. Every running container is
-// listed, so new services show up on their own; dragonfly.control=false hides
-// one. Protected containers (Dragonfly and what it relies on, the tailnet, DNS
-// and metrics, or dragonfly.control=protect) are shown without buttons. Every
+// listed, so new services show up on their own; svc.control=false hides one.
+// Protected containers (Dragonfly and what it relies on, the tailnet, DNS and
+// metrics, or svc.control=protect) are shown without buttons. Every
 // action re-reads the container from Docker first. Without DOCKER_PROXY_URL
 // the feature is off.
 const (
-	controlLabel = "dragonfly.control" // false: hidden; protect: no buttons; true: listed even when stopped
-	urlLabel     = "dragonfly.url"
-	checkLabel   = "dragonfly.check" // optional: the inventory ids a container serves
+	controlLabel = "svc.control" // false: hidden; protect: no buttons; true: listed even when stopped
+	urlLabel     = "svc.url"     // its web page
+	checkLabel   = "svc.check"   // optional: the manifest ids a container serves
 	// Docker 25+ (API 1.44) is the oldest engine Docker 29 still accepts.
 	dockerAPIVersion = "/v1.44"
 	statsTTL         = 15 * time.Second
@@ -49,14 +49,14 @@ var (
 	protectedImages = []string{"dragonfly", "tailscale/tailscale", "wollomatic/socket-proxy", "tecnativa/docker-socket-proxy",
 		"linuxserver/socket-proxy", "henrygd/beszel", "henrygd/beszel-agent", "adguard/adguardhome"}
 	protectedNames = []string{"dragonfly", "tailscale", "socket-proxy", "beszel", "beszel-agent", "adguard-home", "adguardhome"}
-	// Dragonfly's own home lab Compose project: the dashboard and its socket proxy.
-	protectedProject = "dragonfly-homelab"
+	// Dragonfly's own Compose project on a server: the dashboard and its socket proxy.
+	protectedProject = "dragonfly"
 )
 
 var (
 	containerNameRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
 	containerVerbs  = map[string]string{"start": "started", "stop": "stopped", "restart": "restarted"}
-	// Set at startup when DOCKER_PROXY_URL is configured; read by homelab.go.
+	// Set at startup when DOCKER_PROXY_URL is configured; read by discovery.go.
 	control *containerControl
 )
 
@@ -175,6 +175,10 @@ type dockerInspect struct {
 		NanoCpus  int64 `json:"NanoCpus"`
 		CPUQuota  int64 `json:"CpuQuota"`
 		CPUPeriod int64 `json:"CpuPeriod"`
+		// no, always, unless-stopped or on-failure
+		RestartPolicy struct {
+			Name string `json:"Name"`
+		} `json:"RestartPolicy"`
 	} `json:"HostConfig"`
 }
 
@@ -329,7 +333,7 @@ func (d *dockerClient) diskUsage(ctx context.Context) (diskUsage, error) {
 // ── Stopped-from-the-dashboard marks ──────────────────────────────
 
 // A container stopped here is "stopped by you" until it is started again. Its
-// inventory checks leave homelab.yml meanwhile, so Telegram stays quiet.
+// checks leave server.yml meanwhile, so alerts stay quiet.
 type stoppedMark struct {
 	At     time.Time `json:"at"`
 	Checks []string  `json:"checks"`
@@ -399,7 +403,7 @@ func (s *stoppedState) clear(name string) error {
 	})
 }
 
-// stoppedChecks is the set of inventory ids whose checks are paused. Empty when
+// stoppedChecks is the set of check ids whose checks are paused. Empty when
 // container control is off, so a leftover state file can never silence alerts.
 func stoppedChecks() map[string]bool {
 	out := map[string]bool{}
@@ -414,8 +418,8 @@ func stoppedChecks() map[string]bool {
 	return out
 }
 
-// checkIDs names the inventory entries a container serves: the dragonfly.check
-// label when set, otherwise its name and Compose service.
+// checkIDs names the services a container serves: the svc.check label when
+// set, otherwise its name and Compose service.
 func checkIDs(name string, labels map[string]string) []string {
 	if v := strings.TrimSpace(labels[checkLabel]); v != "" {
 		return splitList(v)
@@ -454,7 +458,7 @@ type containerControl struct {
 	protect []string // CONTROL_PROTECT: more names or images never to act on
 	beszel  string
 	dozzle  string
-	changed func() // called after a stop mark changes (rewrites homelab.yml)
+	changed func() // called after a stop mark changes (rewrites server.yml)
 
 	mu       sync.Mutex
 	samples  map[string]statsSample
@@ -478,7 +482,7 @@ func newContainerControl(proxyURL string) (*containerControl, error) {
 		dozzle:  strings.TrimRight(safeURL(os.Getenv("DOZZLE_URL")), "/"),
 		protect: splitList(strings.ToLower(os.Getenv("CONTROL_PROTECT"))),
 		samples: map[string]statsSample{},
-		changed: kickHomelab,
+		changed: kickServer,
 	}
 	// Docker sets a container's hostname to its short id unless told otherwise.
 	if h, err := os.Hostname(); err == nil && regexp.MustCompile(`^[0-9a-f]{12}$`).MatchString(h) {
@@ -508,7 +512,7 @@ func (c *containerControl) protected(id, name, image string, labels map[string]s
 }
 
 // shown: every running container, and a stopped one only if it was stopped
-// here or is labelled dragonfly.control=true, so finished one-off jobs stay out.
+// here or is labelled svc.control=true, so finished one-off jobs stay out.
 func shown(name, state string, labels map[string]string, marks map[string]stoppedMark) bool {
 	if labels[controlLabel] == "false" {
 		return false
@@ -517,44 +521,36 @@ func shown(name, state string, labels map[string]string, marks map[string]stoppe
 	return isRunning(state) || marked || labels[controlLabel] == "true"
 }
 
-// appURL is the dragonfly.url label, else the url of the inventory app the
-// container serves.
-func appURL(name string, labels map[string]string, inv *homelabInventory) string {
+// appURL is the svc.url label, else the url of the manifest the container
+// serves (by its container field, or by id).
+func appURL(name string, labels map[string]string, manifests []serviceManifest) string {
 	if u := safeURL(labels[urlLabel]); u != "" {
 		return u
 	}
-	if inv == nil {
-		return ""
-	}
-	for _, id := range checkIDs(name, labels) {
-		for _, s := range inv.Services {
-			if strings.EqualFold(s.ID, id) {
-				if u := safeURL(s.URL); u != "" {
-					return u
-				}
-			}
+	ids := checkIDs(name, labels)
+	for _, m := range manifests {
+		matched := m.Container != "" && (m.Container == name || m.Container == labels["com.docker.compose.service"])
+		if (matched || m.Container == "" && containsFold(ids, m.ID)) && safeURL(m.URL) != "" {
+			return m.URL
 		}
 	}
 	return ""
 }
 
-// links gives the Beszel and Dozzle addresses: BESZEL_URL and DOZZLE_URL when
-// set, otherwise the url of the inventory's "beszel" or "dozzle" service.
-func (c *containerControl) links(inv *homelabInventory) (beszel, dozzle string) {
-	beszel, dozzle = c.beszel, c.dozzle
-	if inv == nil {
-		return beszel, dozzle
-	}
-	for _, s := range inv.Services {
-		u := strings.TrimRight(safeURL(s.URL), "/")
-		switch id := strings.ToLower(s.ID); {
-		case id == "beszel" && beszel == "":
-			beszel = u
-		case id == "dozzle" && dozzle == "":
-			dozzle = u
+// links gives the Metrics and Logs addresses: BESZEL_URL and DOZZLE_URL when
+// set, otherwise the url of the manifest whose role is "metrics" or "logs".
+func (c *containerControl) links(manifests []serviceManifest) (metrics, logs string) {
+	metrics, logs = c.beszel, c.dozzle
+	for _, m := range manifests {
+		u := strings.TrimRight(safeURL(m.URL), "/")
+		switch {
+		case m.Role == "metrics" && metrics == "":
+			metrics = u
+		case m.Role == "logs" && logs == "":
+			logs = u
 		}
 	}
-	return beszel, dozzle
+	return metrics, logs
 }
 
 func originOf(raw string) string {
@@ -762,15 +758,18 @@ func (c *containerControl) snapshot(ctx context.Context) (containersResponse, er
 			}
 		}
 	}
-	inv := currentHomelab()
-	beszel, dozzle := c.links(inv)
+	var manifests []serviceManifest
+	if snap := currentServer(); snap != nil {
+		manifests = snap.Manifests
+	}
+	beszel, dozzle := c.links(manifests)
 	resp := containersResponse{Containers: make([]containerRow, 0, len(list)), MetricsURL: beszel}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, ct := range list {
 		name := ct.name()
 		row := containerRow{Name: name, Image: ct.Image, State: ct.State, Status: ct.Status, Running: isRunning(ct.State),
-			Protected: c.protected(ct.ID, name, ct.Image, ct.Labels), URL: appURL(name, ct.Labels, inv)}
+			Protected: c.protected(ct.ID, name, ct.Image, ct.Labels), URL: appURL(name, ct.Labels, manifests)}
 		_, row.StoppedByYou = marks[name]
 		row.StoppedByYou = row.StoppedByYou && !row.Running
 		if dozzle != "" && len(ct.ID) >= 12 {

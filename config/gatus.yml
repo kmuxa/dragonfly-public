@@ -11,7 +11,7 @@ alerting:
       failure-threshold: 3
       success-threshold: 2
   # Gatus ignores a provider left blank and drops its alerts, so both stay optional.
-  # ./install.sh --telegram fills these in. Home lab checks alert here.
+  # ./install.sh --telegram fills these in. This server's checks alert here.
   telegram:
     token: "${TELEGRAM_BOT_TOKEN}"
     id: "${TELEGRAM_CHAT_ID}"
@@ -29,7 +29,7 @@ x-reachable: &reachable
 
 endpoints:
   # Muxaase-owned Live/Staging endpoints come from monitoring.json at startup;
-  # home lab endpoints from HOMELAB_INVENTORY (homelab.yml, rewritten on change).
+  # this server's containers and services from discovery (server.yml, rewritten on change).
   # ── Dragonfly mirrors ──────────────────────────────────────────
   - { name: Render, group: Dragonfly mirrors, url: "${DF_RENDER_URL}/ping", <<: *reachable }
   - { name: Modal,  group: Dragonfly mirrors, url: "${DF_MODAL_URL}/ping",  <<: *reachable }

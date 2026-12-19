@@ -1,22 +1,24 @@
 #!/usr/bin/env bash
-# Install Dragonfly on the home lab server, or repair it. Safe to run again.
+# Install Dragonfly on this server, or repair it. Safe to run again.
 #   ./install.sh              set up everything, asking only for what's missing
 #   ./install.sh --update     pull the latest code, rebuild and restart
 #   ./install.sh --telegram   set up or change Telegram alerts
 #   ./install.sh --status     is it running, and what is it checking?
 #   ./install.sh --env        add settings new in .env.example to .env (works anywhere)
-#   ./install.sh --restart    restart it, e.g. after editing deploy/homelab/custom/
+#   ./install.sh --restart    restart it, e.g. after editing deploy/server/custom/
 #   ./install.sh --remove     stop and remove the container (settings are kept)
 # Add --no-serve to skip sharing it over Tailscale.
-# Settings: .env (logins, alerts) and deploy/homelab/.env (paths and port).
+# Settings: .env (logins, alerts) and deploy/server/.env (paths, network, port).
 # Commands that don't need the terminal read /dev/null, so they can't swallow typed answers.
 set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DEPLOY="$DIR/deploy/homelab"
+DEPLOY="$DIR/deploy/server"
 ENV_FILE="$DIR/.env"
 COMPOSE_ENV="$DEPLOY/.env"
-IMAGE=dragonfly:homelab
+IMAGE=dragonfly:server
+UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+FACTS_UNIT=dragonfly-facts
 SERVE=1
 DNS_NAME=""
 READY_TIMEOUT=${READY_TIMEOUT:-180} # seconds to wait after starting
@@ -107,15 +109,19 @@ tailscale_up() {
   command -v tailscale >/dev/null && grep -q '"BackendState": *"Running"' <<<"$(tailscale status --json 2>/dev/null)"
 }
 
-# Paths and port live in deploy/homelab/.env, so a plain "docker compose" works
+# Paths and port live in deploy/server/.env, so a plain "docker compose" works
 # later too, even under sudo (where $HOME would point at /root).
 load_settings() {
+  move_old_deploy
   PORT=${DRAGONFLY_PORT:-$(env_get "$COMPOSE_ENV" DRAGONFLY_PORT)}
   PORT=${PORT:-8882}
-  SERVICES_DIR=${HOMELAB_SERVICES_DIR:-$(env_get "$COMPOSE_ENV" HOMELAB_SERVICES_DIR)}
-  SERVICES_DIR=${SERVICES_DIR:-$HOME/homelab/services}
-  NETWORK=${HOMELAB_NETWORK:-$(env_get "$COMPOSE_ENV" HOMELAB_NETWORK)}
-  NETWORK=${NETWORK:-homelab}
+  SERVICES_DIR=${SERVICES_DIR:-$(env_get "$COMPOSE_ENV" SERVICES_DIR)}
+  SERVICES_DIR=${SERVICES_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/services.d}
+  FACTS_DIR=${FACTS_DIR:-$(env_get "$COMPOSE_ENV" FACTS_DIR)}
+  FACTS_DIR=${FACTS_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/dragonfly}
+  NETWORK=${MONITOR_NETWORK:-$(env_get "$COMPOSE_ENV" MONITOR_NETWORK)}
+  SERVER=${SERVER_NAME:-$(env_get "$COMPOSE_ENV" SERVER_NAME)}
+  SERVER=${SERVER:-$(hostname -s 2>/dev/null || hostname)}
   PROXY_NETWORK=${DOCKER_PROXY_NETWORK:-$(env_get "$COMPOSE_ENV" DOCKER_PROXY_NETWORK)}
   PROXY_NETWORK=${PROXY_NETWORK:-docker-proxy}
   [[ $PORT =~ ^[0-9]+$ ]] || die "DRAGONFLY_PORT must be a number"
@@ -124,7 +130,7 @@ load_settings() {
 preflight() {
   [[ $(uname -s) == Linux ]] || die "run this on the server, for example: ssh -t SERVER '~/dragonfly/install.sh'"
   ((EUID != 0)) || die "run this as your normal user, not with sudo (it asks for sudo when it needs it)"
-  command -v docker >/dev/null || die "Docker is not installed. The home lab setup (kmuxa/homelab) installs it, or see https://docs.docker.com/engine/install/ubuntu/"
+  command -v docker >/dev/null || die "Docker is not installed: see https://docs.docker.com/engine/install/ubuntu/"
   docker info >/dev/null 2>&1 || die "can't reach Docker. Are you in the docker group? If you were just added, log out and back in."
   local v
   v=$(docker compose version --short 2>/dev/null) || die "the Docker Compose plugin is missing: sudo apt install docker-compose-plugin"
@@ -269,7 +275,7 @@ telegram_reason() {
   printf '%s' "${why:-no answer from api.telegram.org}" | cut -c1-160
 }
 
-# Home lab checks alert through Telegram, using a bot of your own.
+# This server's checks alert through Telegram, using a bot of your own.
 telegram_setup() { # force
   local force=${1:-0} token="" chat="" reply
   if ((!force)) && [[ -n $(env_get "$ENV_FILE" TELEGRAM_BOT_TOKEN) ]]; then
@@ -302,47 +308,118 @@ telegram_setup() { # force
   ok "test message sent; check Telegram"
 }
 
-# The inventory comes from the home lab's services/install.sh.
-configure_homelab() {
-  say "Home lab"
-  local mount=$SERVICES_DIR
-  if [[ ! -d $SERVICES_DIR ]]; then
-    # Never create ~/homelab here: it would stop the home lab repo being cloned.
-    mount="$DEPLOY/no-inventory"
-    mkdir -p "$mount"
-    warn "$SERVICES_DIR not found, so there are no home lab apps to check yet"
-    warn "install them with the home lab's services/install.sh, then run ./install.sh again"
-  elif [[ -f $SERVICES_DIR/monitoring.json ]]; then
-    ok "inventory: $SERVICES_DIR/monitoring.json"
-  else
-    warn "no inventory yet in $SERVICES_DIR; Dragonfly picks it up when the home lab's install.sh writes it"
+# Versions before deploy/server/ kept their settings in another folder: carry
+# the port and your own checks over once, and stop the old Compose project.
+move_old_deploy() {
+  local old="${DIR:?}/deploy/homelab" f port
+  [[ -d $old ]] || return 0
+  port=$(env_get "$old/.env" DRAGONFLY_PORT)
+  [[ -z $port ]] || env_has "$COMPOSE_ENV" DRAGONFLY_PORT || env_put "$COMPOSE_ENV" DRAGONFLY_PORT "$port"
+  mkdir -p "$DEPLOY/custom"
+  for f in "$old"/custom/*.yml; do
+    [[ -f $f && ! -e $DEPLOY/custom/${f##*/} ]] && mv "$f" "$DEPLOY/custom/"
+  done
+  if [[ $(uname -s) == Linux ]] && command -v docker >/dev/null &&
+    [[ -n $(docker ps -aq --filter label=com.docker.compose.project=dragonfly-homelab 2>/dev/null) ]]; then
+    docker compose -p dragonfly-homelab down </dev/null >/dev/null 2>&1 || true
+    ok "stopped the previous Dragonfly containers (port and your checks carried over)"
   fi
+  rm -rf "${DIR:?}/deploy/homelab"
+}
+
+# The network most manifests name, so Gatus can reach their health URLs by
+# container name.
+manifest_networks() {
+  { grep -ho '"network": *"[^"]*"' "$SERVICES_DIR"/*.json 2>/dev/null || true; } | sed 's/.*"\([^"]*\)"$/\1/'
+}
+
+# What Dragonfly watches here: every container (through its socket proxy),
+# and the service manifests that installers drop into SERVICES_DIR.
+configure_server() {
+  say "This server"
+  local count others
+  mkdir -p "$SERVICES_DIR" "$FACTS_DIR"
+  chmod 755 "$SERVICES_DIR" "$FACTS_DIR"
+  count=$(find "$SERVICES_DIR" -maxdepth 1 -name '*.json' | wc -l | tr -d ' ')
+  ok "service manifests: $count in $SERVICES_DIR (new ones are picked up within a minute)"
+  [[ -n $NETWORK ]] || NETWORK=$(manifest_networks | sort | uniq -c | sort -rn | awk 'NR == 1 { print $2 }')
+  NETWORK=${NETWORK:-services}
+  others=$(manifest_networks | sort -u | { grep -vxF -- "$NETWORK" || true; } | tr '\n' ' ')
+  [[ -z ${others// /} ]] ||
+    warn "some manifests name other Docker networks (${others% }); their health checks only work on \"$NETWORK\""
   if ! docker network inspect "$NETWORK" >/dev/null 2>&1; then
     docker network create "$NETWORK" >/dev/null
     ok "created the shared Docker network \"$NETWORK\""
   else
     ok "joining the Docker network \"$NETWORK\""
   fi
-  # Container control reaches the home lab's socket proxy over this network
-  # only. Internal: no route out, so nothing else can use it to reach Docker.
+  # Container control reaches Dragonfly's socket proxy over this network only.
+  # Internal: no route out, so nothing else can use it to reach Docker.
   if ! docker network inspect "$PROXY_NETWORK" >/dev/null 2>&1; then
     docker network create --internal "$PROXY_NETWORK" >/dev/null
     ok "created the internal Docker network \"$PROXY_NETWORK\" for the socket proxy"
   elif [[ $(docker network inspect -f '{{.Internal}}' "$PROXY_NETWORK") != true ]]; then
     warn "the Docker network \"$PROXY_NETWORK\" is not internal; recreate it with: docker network create --internal $PROXY_NETWORK"
   fi
-  env_put "$COMPOSE_ENV" HOMELAB_SERVICES_DIR "$mount"
-  env_put "$COMPOSE_ENV" HOMELAB_NETWORK "$NETWORK"
+  env_put "$COMPOSE_ENV" SERVER_NAME "$SERVER"
+  env_put "$COMPOSE_ENV" SERVICES_DIR "$SERVICES_DIR"
+  env_put "$COMPOSE_ENV" FACTS_DIR "$FACTS_DIR"
+  env_put "$COMPOSE_ENV" MONITOR_NETWORK "$NETWORK"
   env_put "$COMPOSE_ENV" DOCKER_PROXY_NETWORK "$PROXY_NETWORK"
   env_put "$COMPOSE_ENV" DRAGONFLY_PORT "$PORT"
+}
+
+# Native services (systemd units, services on 127.0.0.1) are out of the
+# container's sight. A user timer checks the ones the manifests name, every
+# minute, and writes the answers to FACTS_DIR/facts.json for Dragonfly.
+configure_facts() {
+  command -v python3 >/dev/null || { warn "python3 is missing, so native services can't be checked: sudo apt install python3"; return 0; }
+  systemctl --user show-environment >/dev/null 2>&1 || { warn "no systemd user session, so native services can't be checked"; return 0; }
+  mkdir -p "$UNIT_DIR"
+  cat >"$UNIT_DIR/$FACTS_UNIT.service" <<UNIT
+[Unit]
+Description=Check the native services named in service manifests, for Dragonfly
+
+[Service]
+Type=oneshot
+Environment=SERVICES_DIR=$SERVICES_DIR
+Environment=FACTS_FILE=$FACTS_DIR/facts.json
+ExecStart=/usr/bin/env python3 $DEPLOY/facts.py
+Nice=10
+UNIT
+  cat >"$UNIT_DIR/$FACTS_UNIT.timer" <<UNIT
+[Unit]
+Description=Check native services for Dragonfly every minute
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=60s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
+UNIT
+  systemctl --user daemon-reload
+  systemctl --user enable --now "$FACTS_UNIT.timer" >/dev/null 2>&1 || { warn "couldn't start $FACTS_UNIT.timer"; return 0; }
+  systemctl --user start "$FACTS_UNIT.service" >/dev/null 2>&1 || warn "the first host check failed: journalctl --user -u $FACTS_UNIT"
+  # Without lingering, user timers stop when you log out.
+  if [[ $(loginctl show-user "$USER" -p Linger --value 2>/dev/null) != yes ]]; then
+    step "letting your user timers run while you're logged out (needs sudo)"
+    sudo loginctl enable-linger "$USER" || warn "run: sudo loginctl enable-linger $USER"
+  fi
+  ok "native services: checked every minute by $FACTS_UNIT.timer"
+}
+
+remove_facts() {
+  systemctl --user disable --now "$FACTS_UNIT.timer" >/dev/null 2>&1 || true
+  rm -f "${UNIT_DIR:?}/${FACTS_UNIT:?}.service" "${UNIT_DIR:?}/${FACTS_UNIT:?}.timer"
+  systemctl --user daemon-reload >/dev/null 2>&1 || true
 }
 
 check_port() {
   local owner
   owner=$(docker ps --filter "publish=$PORT" --format '{{.Label "com.docker.compose.project"}}' | sed -n 1p)
-  [[ $owner != dragonfly-homelab ]] || return 0
-  [[ $owner != gatus ]] ||
-    die "the home lab's old Gatus is using port $PORT. Remove it first: ~/homelab/services/install.sh --remove gatus"
+  [[ $owner != dragonfly ]] || return 0
   if [[ -n $owner ]] || [[ -n $(ss -ltnH "sport = :$PORT" 2>/dev/null) ]]; then
     die "port $PORT is already in use${owner:+ by $owner}. Pick another: DRAGONFLY_PORT=8883 ./install.sh"
   fi
@@ -413,8 +490,8 @@ publish() {
   fi
 }
 
-# Container control needs the home lab's socket proxy. Without it everything
-# else still works, so this only warns and explains.
+# Container control and discovery need Dragonfly's socket proxy. Without it
+# everything else still works, so this only warns and explains.
 check_control() {
   local proxy reply json count protected strays
   proxy=$(compose exec -T dragonfly printenv DOCKER_PROXY_URL </dev/null 2>/dev/null) || proxy=""
@@ -422,10 +499,10 @@ check_control() {
     step "container control is off (DOCKER_PROXY_URL is blank in $COMPOSE_ENV)"
     return 0
   fi
-  # Another socket proxy on the network (an older home lab setup) would answer
-  # to the same name; Dragonfly brings its own.
+  # Another socket proxy on the network would answer to the same name;
+  # Dragonfly brings its own.
   strays=$(docker network inspect -f '{{range .Containers}}{{.Name}} {{end}}' "$PROXY_NETWORK" 2>/dev/null |
-    tr ' ' '\n' | { grep -v -e '^$' -e '^dragonfly-homelab-' || true; } | tr '\n' ' ')
+    tr ' ' '\n' | { grep -v -e '^$' -e '^dragonfly-' || true; } | tr '\n' ' ')
   [[ -z ${strays// /} ]] ||
     warn "other containers on the \"$PROXY_NETWORK\" network: ${strays% }; remove them from it, Dragonfly runs its own socket proxy"
   reply=$(compose exec -T dragonfly sh -c 'wget -q -T 3 -O - "$DOCKER_PROXY_URL/_ping" 2>&1' </dev/null 2>/dev/null) || true
@@ -435,10 +512,10 @@ check_control() {
     protected=$({ grep -o '"protected":true' <<<"$json" || true; } | wc -l | tr -d ' ')
     ok "container control: tracking $count container(s), $protected protected (new ones appear on their own)"
     if ((count > 0)) && [[ $json != *'"logsUrl"'* ]]; then
-      step "no Logs links: add a \"dozzle\" app to the home lab inventory, or set DOZZLE_URL in $ENV_FILE"
+      step "no Logs links: set DOZZLE_URL in $ENV_FILE, or give a manifest \"role\": \"logs\""
     fi
     [[ -z $json || $json == *'"metricsUrl"'* ]] ||
-      step "no Metrics link: add a \"beszel\" app to the home lab inventory, or set BESZEL_URL in $ENV_FILE"
+      step "no Metrics link: set BESZEL_URL in $ENV_FILE, or give a manifest \"role\": \"metrics\""
     return 0
   fi
   if [[ -z $(compose ps -q --status running socket-proxy 2>/dev/null) ]]; then
@@ -452,23 +529,24 @@ check_control() {
   warn "or turn container control off: set DOCKER_PROXY_URL= in $COMPOSE_ENV, then run ./install.sh"
 }
 
-# What the running container reports about the home lab and alerts.
+# What the running container reports about this server and alerts.
 verify() {
-  local logs line
+  local logs line age
   logs=$(compose logs --no-log-prefix 2>&1 || true)
-  if compose exec -T dragonfly test -e /homelab/monitoring.json </dev/null 2>/dev/null &&
-    ! compose exec -T dragonfly test -r /homelab/monitoring.json </dev/null 2>/dev/null; then
-    warn "Dragonfly can't read monitoring.json; fixing its permissions (it holds no secrets)"
-    chmod a+r "$SERVICES_DIR/monitoring.json" || warn "run: chmod a+r $SERVICES_DIR/monitoring.json"
-  fi
-  line=$(grep -E 'home lab (checks updated|inventory .* (unavailable|rejected))' <<<"$logs" | tail -n 1 | sed 's/^[0-9/]* [0-9:]* //') || true
-  if [[ $line == *updated* ]]; then
-    ok "${line/checks updated: /checks: }"
-  elif [[ -n $line ]]; then
-    warn "$line"
-  fi
+  line=$(grep -E 'server checks updated' <<<"$logs" | tail -n 1 | sed 's/^[0-9/]* [0-9:]* //') || true
+  [[ -z $line ]] || ok "${line/server checks updated: /this server: }"
   # grep finds nothing when all is well; under pipefail that must not end the script.
-  { grep -o 'ignoring check .*' <<<"$logs" || true; } | sort -u | while IFS= read -r line; do warn "home lab inventory: $line"; done
+  { grep -o 'service manifest .* rejected: .*' <<<"$logs" || true; } | sort -u | while IFS= read -r line; do warn "$line"; done
+  # Manifests hold no secrets; the container must be able to read them.
+  find "$SERVICES_DIR" -maxdepth 1 -name '*.json' ! -perm -o=r -exec chmod a+r {} + 2>/dev/null || true
+  if [[ -f $FACTS_DIR/facts.json ]]; then
+    age=$(($(date +%s) - $(stat -c %Y "$FACTS_DIR/facts.json")))
+    if ((age < 180)); then
+      ok "native services: host facts are fresh (${age}s old)"
+    else
+      warn "host facts are ${age}s old: systemctl --user status $FACTS_UNIT.timer"
+    fi
+  fi
   if grep -q 'configuredProviders=\[[^]]*telegram' <<<"$logs"; then
     ok "Telegram alerts active"
   fi
@@ -483,7 +561,7 @@ summary() {
   Open ${C_BOLD}$(url)/muxaase${C_OFF}
     1. Sign in with Google: $(env_get "$ENV_FILE" ALLOWED_EMAILS)
     2. Then the dashboard login: user "$user" and the password you chose.
-  Home lab apps are under Muxaase > Others, and in Gatus at $(url)/gatus/
+  Everything on this server is under Muxaase > Others, and in Gatus at $(url)/gatus/
   Every container's RAM and CPU, with stop, start and restart: Muxaase > Top consumers.
 
   If Google says "redirect_uri_mismatch", add this to your OAuth client's redirect URIs:
@@ -539,6 +617,7 @@ remove() {
     [[ $answer == [yY]* ]] || { step "kept"; return 0; }
   fi
   compose down
+  remove_facts
   ((SERVE)) && { sudo tailscale serve --https="$PORT" off >/dev/null 2>&1 || true; }
   ok "removed (settings kept in $ENV_FILE; check history is not kept)"
 }
@@ -554,9 +633,10 @@ update() {
 }
 
 install() {
-  [[ -t 0 ]] && printf '%sSets up Dragonfly here and checks every home lab app. Safe to run again.%s\n' "$C_DIM" "$C_OFF"
+  [[ -t 0 ]] && printf '%sSets up Dragonfly here and checks everything that runs on this server. Safe to run again.%s\n' "$C_DIM" "$C_OFF"
   configure_login
-  configure_homelab
+  configure_server
+  configure_facts
   configure_control
   build
   configure_password

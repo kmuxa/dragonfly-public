@@ -1,7 +1,7 @@
 # Standalone Gatus recipe
 
-For the home lab, run the whole dashboard instead: see [`../homelab/README.md`](../homelab/README.md).
-It watches the home lab inventory and sends Telegram alerts.
+On a server of your own, run the whole dashboard instead: see [`../server/README.md`](../server/README.md).
+It discovers every container and service there and sends Telegram alerts.
 
 This recipe is ready for a selected Linux host; no cloud resources are provisioned and
 Dragonfly continues using its embedded Gatus. It uses the pinned upstream v5.37.0 UI at `/`,
