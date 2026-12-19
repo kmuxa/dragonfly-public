@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-Dragonfly is a personal Glance dashboard behind Google authentication. `entrypoint.sh` starts oauth2-proxy, Glance, and a Go calendar bridge in one container; only the proxy is externally accessible.
+Dragonfly is a Glance dashboard behind Google authentication. `entrypoint.sh` starts oauth2-proxy, Glance, and a Go calendar bridge in one container; only the proxy is externally accessible.
 
 - `config/glance.yml`: shared settings and page includes.
 - `config/pages/`: Home, Apps (`apps`), and Platforms (`platforms`) YAML layouts. Apps shows Live, Staging and Dev as tabs; Dev rows carry container and native-service controls.
@@ -42,7 +42,7 @@ For layout changes, run the container, inspect startup errors, and check desktop
 
 ## Commit & Pull Request Guidelines
 
-The existing commit uses a short imperative subject: `Add personal Glance dashboard with Google auth`. Follow that style. PRs should explain the change, list validation performed, link relevant issues, and include screenshots for visual changes.
+Use a short imperative subject, such as `Serve Dozzle at /logs behind Google login`. PRs should explain the change, list validation performed, link relevant issues, and include screenshots for visual changes.
 
 There are no `dev` or `staging` branches. Work on a branch named for the task (e.g. `dozzle-google-login`), branched from `main`, and merge it into `main` when done.
 

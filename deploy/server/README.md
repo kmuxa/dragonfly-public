@@ -20,7 +20,7 @@ newer), `curl`, `openssl`, `python3` and, ideally, Tailscale. It has been tested
 As your normal user (not root, not sudo):
 
 ```bash
-git clone https://github.com/kmuxa/dragonfly-public.git ~/dragonfly && ~/dragonfly/install.sh
+git clone https://github.com/kmuxa/dragonfly-public.git ~/apps/dragonfly && ~/apps/dragonfly/install.sh
 ```
 
 Have these ready, or open them when asked:
@@ -81,7 +81,7 @@ Settings live in two files, both ignored by Git:
 ## Updating
 
 ```bash
-cd ~/dragonfly && ./install.sh --update
+cd ~/apps/dragonfly && ./install.sh --update
 ```
 
 This pulls the latest code (`git pull --ff-only`), then runs the newly pulled installer, which
