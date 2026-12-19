@@ -260,10 +260,39 @@ Settings:
 | `deploy/server/.env` | `DOCKER_GID`, `COMPOSE_PROFILES` | written by the installer: the Docker socket's group, and `control` to run the proxy |
 | `.env` | `CONTROL_PROTECT` | optional: more container names or images to protect, comma-separated |
 | `deploy/server/.env` | `DOCKER_PROXY_NETWORK` | the proxy's internal network, default `docker-proxy` (the installer creates it) |
-| `.env` | `BESZEL_URL`, `DOZZLE_URL` | optional: Metrics (Beszel) and Logs (Dozzle) links on each row; when blank, the `url` of the manifest whose `role` is `metrics` or `logs` |
+| `.env` | `BESZEL_URL`, `DOZZLE_URL` | optional: Metrics (Beszel) and Logs (Dozzle) links on each row; when blank, Logs is `/logs` if Dragonfly serves Dozzle (below), otherwise the `url` of the manifest whose `role` is `metrics` or `logs` |
+| `deploy/server/.env` | `LOGS_NETWORK`, `LOGS_UPSTREAM` | Dozzle's internal network, default `dragonfly-logs` (the installer creates it), and Dozzle's address on it, which the installer finds |
 
 `./install.sh` and `./install.sh --status` check that the proxy answers. If it doesn't, they print
 what to do and carry on; everything else works without it.
 
 Give every long-running service `mem_limit` and `cpus`, so the bars show usage against a real
 limit and one app can't starve the rest.
+
+### Logs (Dozzle) behind Google login
+
+Dragonfly serves Dozzle at `<PUBLIC_URL>/logs/`, behind the same Google login and Glance password
+as the dashboard, and the Logs links on Dev rows open it there. Dozzle then needs no login of its
+own: Dragonfly tells it who you are with `Remote-User` and `Remote-Email` headers, set from your
+Google email, after dropping any your browser sent. Dozzle believes those headers, so it must be
+reachable from Dragonfly alone: no published port, and only the internal `dragonfly-logs` network.
+
+```yaml
+services:
+  dozzle:
+    image: amir20/dozzle:v11
+    environment:
+      DOZZLE_AUTH_PROVIDER: forward-proxy
+      DOZZLE_BASE: /logs
+      DOZZLE_NO_ANALYTICS: "true"
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"]
+    networks: [dragonfly-logs]   # no ports:
+networks:
+  dragonfly-logs:
+    external: true
+```
+
+Start Dozzle, then run `./install.sh` again: it finds Dozzle on the network and sets
+`LOGS_UPSTREAM` (`http://dozzle:8080`). Its manifest's `healthUrl` is
+`http://dozzle:8080/logs/healthcheck`, with `"network": "dragonfly-logs"`. If Dozzle was shared
+over Tailscale before, stop that: `sudo tailscale serve --https=8888 off`.

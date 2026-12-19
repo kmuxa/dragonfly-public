@@ -126,7 +126,7 @@ func TestNativeControlThroughTheGateway(t *testing.T) {
 	_, seen := nativeHost(t, true, "")
 	withServer(t, &serverSnapshot{Manifests: nativeManifests})
 	glance, _ := glanceStub(t)
-	gateway := newGateway(glance, glance, ctl)
+	gateway := newGateway(glance, glance, nil, ctl)
 
 	w := post(gateway, "/api/services/ollama/stop", testOrigin, "session=valid", testOrigin+"/apps")
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/apps" {

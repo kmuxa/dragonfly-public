@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -10,13 +11,16 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
 // Only oauth2-proxy can reach this loopback listener. The bridge's private APIs
-// remain on 7801; browser routes go to Glance or the prefixed Gatus frontend.
-func newGateway(glance, gatus *url.URL, ctl *containerControl) http.Handler {
+// remain on 7801; browser routes go to Glance, the prefixed Gatus frontend, and
+// Dozzle at /logs/ when logs is set.
+func newGateway(glance, gatus, logs *url.URL, ctl *containerControl) http.Handler {
 	proxy := func(target *url.URL, prefix string) *httputil.ReverseProxy {
 		p := httputil.NewSingleHostReverseProxy(target)
 		transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -158,16 +162,90 @@ func newGateway(glance, gatus *url.URL, ctl *containerControl) http.Handler {
 		http.Redirect(w, r, location, http.StatusPermanentRedirect)
 	})
 	mux.Handle("/gatus/", http.StripPrefix("/gatus", proxy(gatus, "/gatus")))
+	// Dozzle, run with DOZZLE_AUTH_PROVIDER=forward-proxy and DOZZLE_BASE=/logs,
+	// believes whatever Remote-* headers it gets: it must be reachable only from
+	// here (an internal Docker network, no published port). Off without LOGS_UPSTREAM.
+	if logs != nil {
+		logsProxy := proxy(logs, "")
+		sessions := &sessionCache{check: session, ttl: 30 * time.Second}
+		mux.HandleFunc("/logs", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/logs/", http.StatusPermanentRedirect)
+		})
+		mux.HandleFunc("/logs/", func(w http.ResponseWriter, r *http.Request) {
+			// oauth2-proxy sets this from the Google login and drops any copy the browser sent.
+			email := strings.TrimSpace(r.Header.Get("X-Forwarded-Email"))
+			if email == "" {
+				http.Error(w, "Sign in with Google first", http.StatusForbidden)
+				return
+			}
+			ok, err := sessions.ok(r)
+			if err != nil {
+				http.Error(w, "Dashboard authorization unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			if !ok {
+				// Glance asks for its password, then the Logs link works.
+				http.Redirect(w, r, "/", http.StatusSeeOther)
+				return
+			}
+			r = r.Clone(r.Context())
+			for name := range r.Header {
+				if strings.HasPrefix(http.CanonicalHeaderKey(name), "Remote-") {
+					r.Header.Del(name)
+				}
+			}
+			r.Header.Set("Remote-User", email)
+			r.Header.Set("Remote-Email", email)
+			r.Header.Set("Remote-Name", strings.SplitN(email, "@", 2)[0])
+			logsProxy.ServeHTTP(w, r)
+		})
+	}
 	mux.Handle("/", proxy(glance, ""))
 	return mux
+}
+
+// sessionCache remembers a passed Glance session check for a short while, so a
+// page that loads many files (Dozzle) doesn't ask Glance for each one.
+type sessionCache struct {
+	check func(*http.Request) (bool, error)
+	ttl   time.Duration
+	mu    sync.Mutex
+	until map[[32]byte]time.Time
+}
+
+func (c *sessionCache) ok(r *http.Request) (bool, error) {
+	key := sha256.Sum256([]byte(r.Header.Get("Cookie")))
+	now := time.Now()
+	c.mu.Lock()
+	if now.Before(c.until[key]) {
+		c.mu.Unlock()
+		return true, nil
+	}
+	c.mu.Unlock()
+	ok, err := c.check(r)
+	if err != nil || !ok {
+		return ok, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.until == nil || len(c.until) > 256 {
+		c.until = map[[32]byte]time.Time{}
+	}
+	c.until[key] = now.Add(c.ttl)
+	return true, nil
 }
 
 func serveGateway() {
 	glance, _ := url.Parse("http://127.0.0.1:8080")
 	gatus, _ := url.Parse("http://127.0.0.1:8082")
+	var logs *url.URL
+	if raw := safeURL(strings.TrimSpace(os.Getenv("LOGS_UPSTREAM"))); raw != "" {
+		logs, _ = url.Parse(raw)
+		log.Printf("dashboard gateway: Logs (Dozzle) at /logs/ from %s", logs.Host)
+	}
 	server := &http.Server{
 		Addr:              "127.0.0.1:7802",
-		Handler:           newGateway(glance, gatus, control),
+		Handler:           newGateway(glance, gatus, logs, control),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}

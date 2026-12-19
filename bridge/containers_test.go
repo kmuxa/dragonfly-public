@@ -316,7 +316,7 @@ func TestControlRoutesOffWithoutProxy(t *testing.T) {
 	control = nil
 	t.Cleanup(func() { control = old })
 	glance, calls := glanceStub(t)
-	gateway := newGateway(glance, glance, nil)
+	gateway := newGateway(glance, glance, nil, nil)
 	for _, path := range []string{"/api/containers/immich/stop", "/api/disk/prune"} {
 		if w := post(gateway, path, testOrigin, "session=valid", ""); w.Code != http.StatusNotFound {
 			t.Fatalf("%s: %d", path, w.Code)
@@ -339,7 +339,7 @@ func TestControlRoutesRefuseBeforeActing(t *testing.T) {
 	docker, server := newFakeDocker(t)
 	ctl, _ := newTestControl(t, server.URL)
 	glance, calls := glanceStub(t)
-	gateway := newGateway(glance, glance, ctl)
+	gateway := newGateway(glance, glance, nil, ctl)
 	for _, tc := range []struct {
 		name, path, origin, cookie string
 		status                     int
@@ -385,7 +385,7 @@ func TestControlStopStartAndServerChecks(t *testing.T) {
 	docker, server := newFakeDocker(t)
 	ctl, kicks := newTestControl(t, server.URL)
 	glance, _ := glanceStub(t)
-	gateway := newGateway(glance, glance, ctl)
+	gateway := newGateway(glance, glance, nil, ctl)
 	manifests := []serviceManifest{
 		{Schema: 1, ID: "beszel", HealthURL: "http://beszel:8090/api/health"},
 		{Schema: 1, ID: "jellyfin", HealthURL: "http://jellyfin:8096/health"},
@@ -461,7 +461,7 @@ func TestControlStopFailureKeepsChecks(t *testing.T) {
 	docker.failStop = true
 	ctl, _ := newTestControl(t, server.URL)
 	glance, _ := glanceStub(t)
-	gateway := newGateway(glance, glance, ctl)
+	gateway := newGateway(glance, glance, nil, ctl)
 	w := post(gateway, "/api/containers/immich/stop", testOrigin, "session=valid", testOrigin+"/apps")
 	if w.Code != http.StatusSeeOther {
 		t.Fatal(w.Code)
@@ -519,7 +519,7 @@ func TestDiskPruneReportsReclaimedBytes(t *testing.T) {
 	docker, server := newFakeDocker(t)
 	ctl, _ := newTestControl(t, server.URL)
 	glance, _ := glanceStub(t)
-	gateway := newGateway(glance, glance, ctl)
+	gateway := newGateway(glance, glance, nil, ctl)
 	ctl.snapshot(t.Context()) // measure once
 	w := post(gateway, "/api/disk/prune", testOrigin, "session=valid", testOrigin+"/apps")
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/apps" {

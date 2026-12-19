@@ -42,18 +42,20 @@ For layout changes, run the container, inspect startup errors, and check desktop
 
 The existing commit uses a short imperative subject: `Add personal Glance dashboard with Google auth`. Follow that style. PRs should explain the change, list validation performed, link relevant issues, and include screenshots for visual changes.
 
+There are no `dev` or `staging` branches. Work on a branch named for the task (e.g. `dozzle-google-login`), branched from `main`, and merge it into `main` when done.
+
 ## Publishing to the public repository
 
-Servers install and update from `kmuxa/dragonfly-public` (`./install.sh --update` pulls its `main`). Its history is separate from this repository's: the files match `dev`, but no commits are shared. Locally it is the `public` remote, tracked by the `public-main` branch. After `dev` is pushed, publish the new `dev` commits by cherry-picking them, then check that nothing differs:
+Servers install and update from `kmuxa/dragonfly-public` (`./install.sh --update` pulls its `main`). Its history is separate from this repository's: the files match `main`, but no commits are shared. Locally it is the `public` remote, tracked by the `public-main` branch. After `main` is pushed, publish the new `main` commits by cherry-picking them (skip merge commits), then check that nothing differs:
 
 ```bash
 git fetch public && git checkout public-main && git merge --ff-only public/main
-git cherry-pick <last-published-dev-commit>..dev
-git diff dev public-main --stat   # must print nothing
+git cherry-pick $(git rev-list --reverse --no-merges <last-published-main-commit>..main)
+git diff main public-main --stat   # must print nothing
 git push public public-main:main
 ```
 
-The last published `dev` commit is the one whose subject matches the tip of `public/main`. Never push `dev` or `main` to `public`, and never merge between the two histories.
+The last published `main` commit is the one whose subject matches the tip of `public/main`. Never push `main` or a task branch to `public`, and never merge between the two histories.
 
 ## Security & Configuration
 

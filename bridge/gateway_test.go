@@ -26,7 +26,7 @@ func TestGatewayRoutes(t *testing.T) {
 	defer gatus.Close()
 	glanceURL, _ := url.Parse(glance.URL)
 	gatusURL, _ := url.Parse(gatus.URL)
-	gateway := newGateway(glanceURL, gatusURL, nil)
+	gateway := newGateway(glanceURL, gatusURL, nil, nil)
 	for _, tc := range []struct{ path, want string }{
 		{"/home", "glance GET /home"},
 		{"/platforms", "glance GET /platforms"},
@@ -58,7 +58,7 @@ func TestGatewayRedirectsAndUnavailableUpstreams(t *testing.T) {
 		http.Redirect(w, r, "/?from=index", http.StatusMovedPermanently)
 	}))
 	u, _ := url.Parse(upstream.URL)
-	gateway := newGateway(u, u, nil)
+	gateway := newGateway(u, u, nil, nil)
 	for _, tc := range []struct {
 		path, location string
 		status         int
@@ -103,7 +103,7 @@ func TestHomeRefreshRequiresGlanceSession(t *testing.T) {
 	}))
 	defer upstream.Close()
 	u, _ := url.Parse(upstream.URL)
-	gateway := newGateway(u, u, nil)
+	gateway := newGateway(u, u, nil, nil)
 	for _, authorized := range []bool{false, true} {
 		r := httptest.NewRequest("GET", "/api/home/snapshots", nil)
 		if authorized {
@@ -117,6 +117,86 @@ func TestHomeRefreshRequiresGlanceSession(t *testing.T) {
 		}
 		if w.Code != want || w.Header().Get("Cache-Control") != "no-store" || (!authorized && strings.Contains(w.Body.String(), "GCB")) {
 			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestGatewayLogs(t *testing.T) {
+	var sessionChecks int
+	glance := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/home" {
+			sessionChecks++
+			if r.Header.Get("Cookie") != "glance=ok" {
+				http.Redirect(w, r, "/login", http.StatusSeeOther)
+				return
+			}
+		}
+		io.WriteString(w, "glance "+r.URL.Path)
+	}))
+	defer glance.Close()
+	dozzle := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, strings.Join([]string{"dozzle", r.URL.RequestURI(), r.Header.Get("Remote-User"),
+			r.Header.Get("Remote-Email"), r.Header.Get("Remote-Name"), r.Header.Get("Remote-Roles"), r.Header.Get("Remote-Filter")}, "|"))
+	}))
+	defer dozzle.Close()
+	glanceURL, _ := url.Parse(glance.URL)
+	dozzleURL, _ := url.Parse(dozzle.URL)
+	gateway := newGateway(glanceURL, glanceURL, dozzleURL, nil)
+	get := func(path, email, cookie string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", path, nil)
+		if email != "" {
+			r.Header.Set("X-Forwarded-Email", email)
+		}
+		r.Header.Set("Cookie", cookie)
+		// A browser can't pick its Dozzle user or roles.
+		r.Header.Set("Remote-User", "intruder")
+		r.Header.Set("remote-roles", "admin")
+		r.Header.Set("Remote-Filter", "name=x")
+		w := httptest.NewRecorder()
+		gateway.ServeHTTP(w, r)
+		return w
+	}
+
+	if w := get("/logs/", "", "glance=ok"); w.Code != http.StatusForbidden {
+		t.Fatalf("no Google email: got %d", w.Code)
+	}
+	if w := get("/logs/", "me@example.com", "glance=no"); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/" {
+		t.Fatalf("no Glance session: got %d %q", w.Code, w.Header().Get("Location"))
+	}
+	if w := get("/logs", "me@example.com", "glance=ok"); w.Code != http.StatusPermanentRedirect || w.Header().Get("Location") != "/logs/" {
+		t.Fatalf("/logs: got %d %q", w.Code, w.Header().Get("Location"))
+	}
+	sessionChecks = 0
+	for range 3 {
+		w := get("/logs/container/abc123?x=1", "me@example.com", "glance=ok")
+		if want := "dozzle|/logs/container/abc123?x=1|me@example.com|me@example.com|me||"; w.Code != 200 || w.Body.String() != want {
+			t.Fatalf("got %d %q, want %q", w.Code, w.Body.String(), want)
+		}
+	}
+	if sessionChecks != 1 {
+		t.Fatalf("Glance session checked %d times for 3 requests, want 1 (cached)", sessionChecks)
+	}
+
+	// Without LOGS_UPSTREAM, /logs/ is just a Glance path.
+	off := newGateway(glanceURL, glanceURL, nil, nil)
+	w := httptest.NewRecorder()
+	off.ServeHTTP(w, httptest.NewRequest("GET", "/logs/", nil))
+	if w.Body.String() != "glance /logs/" {
+		t.Fatalf("logs off: got %q", w.Body.String())
+	}
+}
+
+func TestLogsLink(t *testing.T) {
+	for _, tc := range []struct{ dozzle, upstream, want string }{
+		{"", "", ""},
+		{"", "http://dozzle:8080", "/logs"},
+		{"https://logs.example.com/", "http://dozzle:8080", "https://logs.example.com"},
+		{"", "not a url", ""},
+	} {
+		t.Setenv("DOZZLE_URL", tc.dozzle)
+		t.Setenv("LOGS_UPSTREAM", tc.upstream)
+		if got := logsLink(); got != tc.want {
+			t.Errorf("DOZZLE_URL=%q LOGS_UPSTREAM=%q: got %q, want %q", tc.dozzle, tc.upstream, got, tc.want)
 		}
 	}
 }

@@ -126,6 +126,8 @@ load_settings() {
   SERVER=${SERVER:-$(hostname -s 2>/dev/null || hostname)}
   PROXY_NETWORK=${DOCKER_PROXY_NETWORK:-$(env_get "$COMPOSE_ENV" DOCKER_PROXY_NETWORK)}
   PROXY_NETWORK=${PROXY_NETWORK:-docker-proxy}
+  LOGS_NETWORK=${LOGS_NETWORK:-$(env_get "$COMPOSE_ENV" LOGS_NETWORK)}
+  LOGS_NETWORK=${LOGS_NETWORK:-dragonfly-logs}
   [[ $PORT =~ ^[0-9]+$ ]] || die "DRAGONFLY_PORT must be a number"
 }
 
@@ -337,6 +339,14 @@ manifest_networks() {
 
 # What Dragonfly watches here: every container (through its socket proxy),
 # and the service manifests that installers drop into SERVICES_DIR.
+# Dozzle's address on LOGS_NETWORK (http://SERVICE:8080), if it is there.
+logs_upstream() {
+  local id
+  for id in $(docker network inspect -f '{{range $id, $c := .Containers}}{{$id}} {{end}}' "$LOGS_NETWORK" 2>/dev/null); do
+    docker inspect -f '{{.Config.Image}} {{with index .Config.Labels "com.docker.compose.service"}}{{.}}{{else}}-{{end}} {{.Name}}' "$id" 2>/dev/null
+  done | awk '$1 ~ /dozzle/ { name = ($2 != "-" ? $2 : substr($3, 2)); print "http://" name ":8080"; exit }'
+}
+
 configure_server() {
   say "This server"
   local count others
@@ -350,7 +360,7 @@ configure_server() {
   ok "service manifests: $count in $SERVICES_DIR (new ones are picked up within a minute)"
   [[ -n $NETWORK ]] || NETWORK=$(manifest_networks | sort | uniq -c | sort -rn | awk 'NR == 1 { print $2 }')
   NETWORK=${NETWORK:-services}
-  others=$(manifest_networks | sort -u | { grep -vxF -- "$NETWORK" || true; } | tr '\n' ' ')
+  others=$(manifest_networks | sort -u | { grep -vxF -e "$NETWORK" -e "$LOGS_NETWORK" || true; } | tr '\n' ' ')
   [[ -z ${others// /} ]] ||
     warn "some manifests name other Docker networks (${others% }); their health checks only work on \"$NETWORK\""
   if ! docker network inspect "$NETWORK" >/dev/null 2>&1; then
@@ -367,12 +377,30 @@ configure_server() {
   elif [[ $(docker network inspect -f '{{.Internal}}' "$PROXY_NETWORK") != true ]]; then
     warn "the Docker network \"$PROXY_NETWORK\" is not internal; recreate it with: docker network create --internal $PROXY_NETWORK"
   fi
+  # Dozzle (logs) joins this one to sit behind Dragonfly's Google login at
+  # /logs/. It believes the login headers Dragonfly sends, so the network is
+  # internal and nothing but Dragonfly and Dozzle may be on it.
+  if ! docker network inspect "$LOGS_NETWORK" >/dev/null 2>&1; then
+    docker network create --internal "$LOGS_NETWORK" >/dev/null
+    ok "created the internal Docker network \"$LOGS_NETWORK\" for Dozzle"
+  elif [[ $(docker network inspect -f '{{.Internal}}' "$LOGS_NETWORK") != true ]]; then
+    warn "the Docker network \"$LOGS_NETWORK\" is not internal; recreate it with: docker network create --internal $LOGS_NETWORK"
+  fi
+  local logs
+  logs=$(logs_upstream)
+  if [[ -n $logs ]]; then
+    env_put "$COMPOSE_ENV" LOGS_UPSTREAM "$logs"
+    ok "Logs: Dozzle at $(env_get "$ENV_FILE" PUBLIC_URL)/logs/, behind Google login"
+  elif [[ -n $(env_get "$COMPOSE_ENV" LOGS_UPSTREAM) ]]; then
+    warn "no Dozzle on the \"$LOGS_NETWORK\" network, but LOGS_UPSTREAM is set in $COMPOSE_ENV; blank it if Dozzle is gone"
+  fi
   env_put "$COMPOSE_ENV" SERVER_NAME "$SERVER"
   env_put "$COMPOSE_ENV" SERVICES_DIR "$SERVICES_DIR"
   env_put "$COMPOSE_ENV" FACTS_DIR "$FACTS_DIR"
   env_put "$COMPOSE_ENV" CONTROL_GID "$(id -g)"
   env_put "$COMPOSE_ENV" MONITOR_NETWORK "$NETWORK"
   env_put "$COMPOSE_ENV" DOCKER_PROXY_NETWORK "$PROXY_NETWORK"
+  env_put "$COMPOSE_ENV" LOGS_NETWORK "$LOGS_NETWORK"
   env_put "$COMPOSE_ENV" DRAGONFLY_PORT "$PORT"
 }
 
@@ -582,7 +610,7 @@ check_control() {
     protected=$({ grep -o '"protected":true' <<<"$json" || true; } | wc -l | tr -d ' ')
     ok "container control: tracking $count container(s), $protected protected (new ones appear on their own)"
     if ((count > 0)) && [[ $json != *'"logsUrl"'* ]]; then
-      step "no Logs links: set DOZZLE_URL in $ENV_FILE, or give a manifest \"role\": \"logs\""
+      step "no Logs links: put Dozzle on the \"$LOGS_NETWORK\" network and run ./install.sh again, set DOZZLE_URL in $ENV_FILE, or give a manifest \"role\": \"logs\""
     fi
     [[ -z $json || $json == *'"metricsUrl"'* ]] ||
       step "no Metrics link: set BESZEL_URL in $ENV_FILE, or give a manifest \"role\": \"metrics\""

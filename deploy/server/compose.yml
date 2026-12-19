@@ -33,6 +33,9 @@ services:
       # dragonfly-control.path on the host acts on; answers come back in /facts.
       CONTROL_DIR: /control
       CONTROL_RESULTS: /facts/control.json
+      # Dozzle at /logs/, behind Google login; install.sh sets it when Dozzle
+      # is on the logs network below. Blank: no /logs/ route.
+      LOGS_UPSTREAM: ${LOGS_UPSTREAM-}
     # Your group, so Dragonfly can write requests into FACTS_DIR/requests (mode 2770).
     group_add:
       - "${CONTROL_GID:-65534}" # nogroup until install.sh sets it
@@ -49,6 +52,8 @@ services:
       - monitor
       # Internal: reaches only the socket proxy, which lets in only "dragonfly".
       - docker-proxy
+      # Internal: Dozzle trusts Dragonfly's login headers, so only the two share it.
+      - logs
     ports:
       # install.sh shares this port over Tailscale (tailscale serve --https=PORT).
       - "127.0.0.1:${DRAGONFLY_PORT:-8882}:8000"
@@ -93,6 +98,9 @@ networks:
   docker-proxy:
     external: true
     name: ${DOCKER_PROXY_NETWORK:-docker-proxy}
+  logs:
+    external: true
+    name: ${LOGS_NETWORK:-dragonfly-logs}
 
 volumes:
   state:

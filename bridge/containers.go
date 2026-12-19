@@ -479,7 +479,7 @@ func newContainerControl(proxyURL string) (*containerControl, error) {
 		state:   &stoppedState{path: envOr("CONTROL_STATE_FILE", "/tmp/dragonfly-control/stopped.json")},
 		origin:  originOf(os.Getenv("PUBLIC_URL")),
 		beszel:  strings.TrimRight(safeURL(os.Getenv("BESZEL_URL")), "/"),
-		dozzle:  strings.TrimRight(safeURL(os.Getenv("DOZZLE_URL")), "/"),
+		dozzle:  logsLink(),
 		protect: splitList(strings.ToLower(os.Getenv("CONTROL_PROTECT"))),
 		samples: map[string]statsSample{},
 		changed: kickServer,
@@ -552,7 +552,19 @@ func appURL(name string, labels map[string]string, manifests []serviceManifest) 
 	return ""
 }
 
-// links gives the Metrics and Logs addresses: BESZEL_URL and DOZZLE_URL when
+// logsLink is DOZZLE_URL, or /logs when the gateway serves Dozzle itself
+// (LOGS_UPSTREAM): behind Google login, unlike Dozzle's own address.
+func logsLink() string {
+	if u := strings.TrimRight(safeURL(os.Getenv("DOZZLE_URL")), "/"); u != "" {
+		return u
+	}
+	if safeURL(strings.TrimSpace(os.Getenv("LOGS_UPSTREAM"))) != "" {
+		return "/logs"
+	}
+	return ""
+}
+
+// links gives the Metrics and Logs addresses: BESZEL_URL and logsLink when
 // set, otherwise the url of the manifest whose role is "metrics" or "logs".
 func (c *containerControl) links(manifests []serviceManifest) (metrics, logs string) {
 	metrics, logs = c.beszel, c.dozzle
