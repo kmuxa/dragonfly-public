@@ -84,6 +84,10 @@ which lives inside the container and starts fresh whenever the container is recr
   `git stash`, run `./install.sh --update`, then `git stash pop`.
 - **Repository moved:** if the project moves to a new address, point your copy at it with
   `git remote set-url origin NEW-URL`, then run `./install.sh --update`.
+- **Container control:** versions with the Top consumers widget create the internal
+  `docker-proxy` network on update, then warn until the home lab runs the socket proxy. Nothing
+  else changes until then. Once the proxy and labels are in place ([Container
+  control](#container-control)), `./install.sh --status` confirms it; no restart is needed.
 - **Home lab updates:** update the home lab on its own (`git pull`, then
   `services/install.sh --update` in `~/homelab`). Dragonfly notices the rewritten
   `monitoring.json` within a minute.
