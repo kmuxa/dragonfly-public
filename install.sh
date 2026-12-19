@@ -488,13 +488,32 @@ remove_facts() {
   systemctl --user daemon-reload >/dev/null 2>&1 || true
 }
 
+# What Tailscale forwards its HTTPS port $1 to; empty if it doesn't share it.
+served_target() {
+  tailscale serve status 2>/dev/null | awk -v p=":$1" '
+    /^https?:\/\// { on = substr($1, length($1) - length(p) + 1) == p }
+    on && $3 == "proxy" { sub(/\/$/, "", $4); print $4; exit }'
+}
+
 check_port() {
-  local owner
+  local owner target
   owner=$(docker ps --filter "publish=$PORT" --format '{{.Label "com.docker.compose.project"}}' | sed -n 1p)
   [[ $owner != dragonfly ]] || return 0
-  if [[ -n $owner ]] || [[ -n $(ss -ltnH "sport = :$PORT" 2>/dev/null) ]]; then
+  # Docker binds 127.0.0.1:$PORT, so only listeners on loopback or on every
+  # address clash. Tailscale's sharing listens on the tailnet addresses and
+  # stays while the container is stopped; it is checked on its own below.
+  if [[ -n $owner ]] || awk '$4 ~ /^(127\.|0\.0\.0\.0[%:]|\*[%:]|\[::\][%:]|\[::ffff:(127\.|0\.0\.0\.0\]))/ { f = 1 }
+      END { exit !f }' <<<"$(ss -ltnH "sport = :$PORT" 2>/dev/null)"; then
     die "port $PORT is already in use${owner:+ by $owner}. Pick another: DRAGONFLY_PORT=8883 ./install.sh"
   fi
+  # Sharing this port for Dragonfly is ours; sharing it for anything else would
+  # be replaced when Dragonfly is shared, so stop instead.
+  ((SERVE)) || return 0
+  target=$(served_target "$PORT")
+  case $target in
+    "" | "http://127.0.0.1:$PORT" | "http://localhost:$PORT") ;;
+    *) die "Tailscale already shares port $PORT for $target. Pick another: DRAGONFLY_PORT=8883 ./install.sh" ;;
+  esac
 }
 
 # Container control runs Dragonfly's own socket proxy (compose profile
