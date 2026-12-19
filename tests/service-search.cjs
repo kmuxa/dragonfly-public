@@ -1,5 +1,6 @@
 // Run against a disposable authenticated preview with Playwright installed.
-// SEARCH_TEST_ORIGIN, SEARCH_TEST_USER and SEARCH_TEST_PASSWORD configure access.
+// SEARCH_TEST_ORIGIN, SEARCH_TEST_USER and SEARCH_TEST_PASSWORD configure access. It expects the
+// example inventory, with DEPLOY_LIVE_EXAMPLE_URL and DEPLOY_STAGING_EXAMPLE_URL set on the preview.
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 const origin = process.env.SEARCH_TEST_ORIGIN || 'http://127.0.0.1:8003';
@@ -68,14 +69,14 @@ const origin = process.env.SEARCH_TEST_ORIGIN || 'http://127.0.0.1:8003';
     release();
     await page.waitForFunction(() => document.querySelector('#df-service-results').getAttribute('aria-busy') === 'false');
     assert.equal(await options.count(), 5, 'Duplicate MongoDB cards retain environment and parent context');
-    await search('STAGING mongo GONGGONG');
+    await search('STAGING mongo WORKER');
     assert.equal(await options.count(), 1, 'Case-insensitive AND matching on parent and environment');
     assert((await options.innerText()).includes('Apps · Staging'));
     await search('unmatched-service');
     assert.equal(await options.count(), 0);
     assert((await searchStatus.innerText()).includes('No matching'));
-    await search('spreadaot');
-    assert.match(await options.first().locator('strong').innerText(), /spreadaot/i, 'Names rank before parent context');
+    await search('worker');
+    assert.match(await options.first().locator('strong').innerText(), /worker/i, 'Names rank before parent context');
     await search('apps');
     assert((await options.count()) > 20);
     assert(await page.locator('#df-service-results').evaluate((el) => el.scrollHeight > el.clientHeight));
@@ -87,15 +88,15 @@ const origin = process.env.SEARCH_TEST_ORIGIN || 'http://127.0.0.1:8003';
     assert.equal(await options.first().getAttribute('aria-selected'), 'true');
     await query.press('Escape');
     assert.equal(await query.getAttribute('aria-expanded'), 'false');
-    await search('STAGING mongo GONGGONG');
+    await search('STAGING mongo WORKER');
     await page.unroute('**/api/pages/*/content/');
     await query.press('ArrowDown');
     await query.press('Enter');
-    await page.waitForURL('**/apps#df-service-staging-gonggong-mongo');
-    await page.waitForSelector('#df-service-staging-gonggong-mongo.df-search-target');
+    await page.waitForURL('**/apps#df-service-staging-worker-mongo');
+    await page.waitForSelector('#df-service-staging-worker-mongo.df-search-target');
     checks.push('Lazy loading, partial results, cached index, all-word matching, ranking, duplicates, scrollable results and keyboard selection');
 
-    for (const [slug, id] of [['apps', 'df-service-staging-gonggong-mongo'], ['platforms', 'df-media-stremio']]) {
+    for (const [slug, id] of [['apps', 'df-service-staging-worker-mongo'], ['platforms', 'df-media-stremio']]) {
       await visit(slug, `#${id}`);
       await page.waitForSelector(`#${id}.df-search-target`);
       assert(await page.locator(`#${id}`).evaluate((el) => {
@@ -125,12 +126,13 @@ const origin = process.env.SEARCH_TEST_ORIGIN || 'http://127.0.0.1:8003';
     assert.equal(await page.locator('.df-row-body p:nth-child(2) a').count(), 0);
     assert.equal(await page.locator('.df-tooltip a').getAttribute('href'), '/gatus/');
     for (const env of ['live', 'staging']) {
-      assert.equal(await page.locator(`#df-service-${env}-muxaase .df-row-links a:last-child`).getAttribute('href'), `/gatus/endpoints/${env}_muxaase`);
+      // Set DEPLOY_<ENV>_EXAMPLE_URL on the preview: example rows have no URL until configured.
+      assert.equal(await page.locator(`#df-service-${env}-example .df-row-links a:last-child`).getAttribute('href'), `/gatus/endpoints/${env}_example`);
     }
     // Live, Staging and Dev are tabs below the Open Gatus toolbar.
     assert.deepEqual(await page.locator('.widget-group-title').allTextContents(), ['Live', 'Staging', 'Dev']);
     // The backend app with its dependencies is headed by its own name; the rest are Standalone.
-    assert.deepEqual(await page.locator('.widget-group-content').first().locator('h3').allTextContents(), ['Websites', 'spreadaot.api', 'Standalone']);
+    assert.deepEqual(await page.locator('.widget-group-content').first().locator('h3').allTextContents(), ['Websites', 'Example API', 'Standalone']);
     assert.equal(await page.locator('.df-environment').count(), 3);
     assert(await page.locator('.df-monitor-toolbar').evaluate((el) => !el.closest('[role=tabpanel]')), 'Toolbar stays outside the tabs');
     assert.equal(await page.locator('[id^="df-service-others-dragonfly-mirrors_"]').count(), 0, 'No Dragonfly mirrors under Dev');

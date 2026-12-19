@@ -17,6 +17,7 @@ const gatusFreshness = 5 * time.Minute
 type deploymentStatus struct {
 	serviceStatus
 	Kind         string          `json:"kind"`
+	Featured     bool            `json:"featured,omitempty"`
 	GatusURL     string          `json:"gatusUrl,omitempty"`
 	Environment  string          `json:"environment"`
 	Group        string          `json:"group,omitempty"`
@@ -80,7 +81,7 @@ func loadDeployments() []deploymentEnvironment {
 	return append(out, loadOthers(gatus, currentServer()))
 }
 func loadDeployment(environment string, d deploymentConfig, gatus []gatusStatus) deploymentStatus {
-	s := deploymentStatus{Kind: d.kind(), Environment: environment, Dependencies: []serviceStatus{}, serviceStatus: serviceStatus{Name: d.ID, Label: d.Label, IconURL: iconURL(d.Icon), SignIn: d.openURL(), Status: safeURL(os.Getenv(d.StatusEnv)), StatusLabel: "Status", State: "unknown", MeasurementSource: "unconfigured", Description: "Unconfigured: set " + d.URLEnv + " or " + d.HealthEnv}}
+	s := deploymentStatus{Kind: d.kind(), Featured: d.Featured, Environment: environment, Dependencies: []serviceStatus{}, serviceStatus: serviceStatus{Name: d.ID, Label: d.Label, IconURL: iconURL(d.Icon), SignIn: d.openURL(), Status: safeURL(os.Getenv(d.StatusEnv)), StatusLabel: "Status", State: "unknown", MeasurementSource: "unconfigured", Description: "Unconfigured: set " + d.URLEnv + " or " + d.HealthEnv}}
 	if d.checkURL() != "" {
 		s.MeasurementSource = "gatus"
 		if s.Kind == "website" {

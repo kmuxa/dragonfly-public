@@ -46,6 +46,7 @@ type dependencyConfig struct {
 }
 type deploymentConfig struct {
 	Kind                 string             `json:"kind"`
+	Featured             bool               `json:"featured"` // a backend shown under its own heading on Apps
 	ID                   string             `json:"id"`
 	Label                string             `json:"label"`
 	URL                  string             `json:"url"`

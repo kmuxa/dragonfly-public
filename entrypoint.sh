@@ -30,8 +30,13 @@ for v in $(grep -rhoE '(^|[^\\])\$\{[A-Z0-9_]+\}' "$CONFIG_DIR" | sed -E 's/.*\$
   eval "export $v=\"\${$v-}\""
 done
 
-# 3. One inventory drives Gatus deployment checks and the bridge's dependency rows.
-export MONITORING_CONFIG="${MONITORING_CONFIG:-$CONFIG_DIR/monitoring.json}"
+# 3. One inventory drives Gatus deployment checks and the bridge's dependency rows:
+#    your own monitoring.local.json if the image has one, else the example inventory.
+if [ -z "${MONITORING_CONFIG:-}" ]; then
+  MONITORING_CONFIG=$CONFIG_DIR/monitoring.json
+  [ -f "$CONFIG_DIR/monitoring.local.json" ] && MONITORING_CONFIG=$CONFIG_DIR/monitoring.local.json
+fi
+export MONITORING_CONFIG
 export GATUS_CONFIG_PATH=/tmp/dragonfly-gatus
 mkdir -p "$GATUS_CONFIG_PATH"
 cp "$CONFIG_DIR/gatus.yml" "$GATUS_CONFIG_PATH/providers.yml"

@@ -4,3 +4,4 @@
 __pycache__/
 deploy/server/custom/*.yml
 deploy/server/.build.log
+config/monitoring.local.json

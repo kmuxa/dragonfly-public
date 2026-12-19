@@ -1,14 +1,19 @@
 # Monitoring and feeds
 
-The three pages are Home, Muxaase and Third Parties (`/services`). Engine Room was removed.
-Third Parties stacks Dev → General → Media. Dev contains Hosting & Compute and Databases; General retains the other category headings. Media bookmarks remain below them. Search on all three pages indexes dashboard content as well as these rendered cards and deployment dependencies, and opens stable anchors in their containing tabs and lists. Status indicators are plain text; row Status actions and the Open Gatus toolbar link remain available. Deployment tooling and Slack alert delivery remain in place.
+The three pages are Home, Apps (`/apps`) and Platforms (`/platforms`).
+Platforms stacks Dev → General → Media. Dev contains Hosting & Compute and Databases; General retains the other category headings. Media bookmarks remain below them. Search on all three pages indexes dashboard content as well as these rendered cards and deployment dependencies, and opens stable anchors in their containing tabs and lists. Status indicators are plain text; row Status actions and the Open Gatus toolbar link remain available. Deployment tooling and Slack alert delivery remain in place.
 
 ## Configuration and overrides
 
 `config/monitoring.json` is the shared, non-secret inventory. It lists provider IDs/categories,
 Live and Staging deployments, dependency mappings, Gatus names/groups, announcement pages and feeds.
-`MONITORING_CONFIG` can select another JSON file (container default `/app/config/monitoring.json`).
-Restart after changing this file. Unknown JSON keys and duplicate IDs in an environment are rejected.
+Its deployments are examples (`example.com`, an API with its databases, a worker…), with no URLs, so they
+show as Unconfigured and are never checked.
+
+To list your own, copy it to `config/monitoring.local.json` and edit the copy. Git ignores that file,
+`./install.sh --update` keeps it, and the image uses it instead of `monitoring.json` when it exists.
+On a host that builds from your own fork (Render, Koyeb, Modal), edit `config/monitoring.json` there instead.
+`MONITORING_CONFIG` can select another JSON file. Rebuild and restart after changing the inventory. Unknown JSON keys and duplicate IDs in an environment are rejected.
 
 Never put private URLs or credentials in that file. Use `.env` or host secrets. For each provider ID:
 
@@ -31,32 +36,33 @@ providers belong to Hosting & Compute. Both Dev categories span the page with ho
 Removed Modal/Koyeb Hosting and Calendar/Slack Everyday
 rows are absent; the Modal/Koyeb deployment tooling and mirror checks remain. Storage keeps account 0 only.
 
-Deployment variables use `DEPLOY_<LIVE|STAGING>_<ID>_URL`, `_STATUS_URL`, `_HEALTH_URL` and `_HEALTH_TOKEN`.
-IDs include `MUXAASE`, `VECCEL`, `VICS`, `SPREADAOT`, `SPREADAOT_API`, `GONGGONG`, `NTFY`, plus Live
-`BOOOMMN` and Staging `SPREADAOT_DEV`, `DRAGONFLY`; `NATS` exists in both environments. See `.env.example` for all parent keys.
-Each deployment has an explicit `kind`: Websites appear first, followed by Backend. Spreadaot API spans the full width; Gonggong, ntfy and NATS share three columns on desktop, two below 1024px, and one below 601px. Gonggong’s MongoDB remains directly beneath it.
-Spreadaot API, gonggong.dev, ntfy.dev and NATS are Backend. Dragonfly is a Website. Dependency grids
+Each deployment names its own variables (`urlEnv`, `statusEnv`, `healthEnv`, `tokenEnv`); the examples
+follow `DEPLOY_<LIVE|STAGING>_<ID>_URL`, `_STATUS_URL`, `_HEALTH_URL` and `_HEALTH_TOKEN`, with IDs
+`EXAMPLE`, `BLOG`, `DOCS`, `SHOP`, `API`, `WORKER`, `NTFY`, `NATS`, plus Live `APP` and Staging `PREVIEW`, `DRAGONFLY`.
+See `.env.example` for all parent keys.
+Each deployment has an explicit `kind`: Websites appear first, followed by Backend. A backend with
+`"featured": true` (the example API) appears under its own heading and spans the full width; the other
+backends appear under Standalone and share three columns on desktop, two below 1024px, and one below 601px,
+each with its dependencies directly beneath it. Dependency grids
 show four cards at wide widths (1800px+), three on desktop, two below 1024px and one at 600px or less.
 Staging NATS has only `DEPLOY_STAGING_NATS_*` keys, no default URL and no Live/legacy fallbacks.
 
 Health tokens are sent as `Authorization: Bearer …`. Only configure trusted health endpoints.
 
-The literal domains requested for the initial inventory are the public defaults, including the unusual
-`veccel.vercel.org` and `vics.edu.gh.vercel.com`; override them if their actual deployment URLs differ.
-Ambiguous labels (`spreadaot.api`, `spreadaot.dev`, `gonggong.dev`, `ntfy.dev`, NATS and Dragonfly)
-have no inferred URL. They remain visible and Unknown until configured. Live and Staging use separate
-keys even when their display labels match. Blank overrides explicitly disable defaults and fallbacks.
+A deployment's `url` is a public default that is checked without any variable; the examples leave it
+empty, so they remain visible and Unknown until configured. Live and Staging use separate keys even
+when their display labels match. Blank overrides explicitly disable defaults and fallbacks.
 
-Optional dependency links use `DEPLOY_<ENV>_SPREADAOT_API_<DEPENDENCY>_URL` / `_STATUS_URL`, or
-`DEPLOY_<ENV>_GONGGONG_MONGO_URL` / `_STATUS_URL`. Dependency IDs are `MONGO`, `REDIS`, `MEILISEARCH`,
+Optional dependency links use `DEPLOY_<ENV>_API_<DEPENDENCY>_URL` / `_STATUS_URL`, or
+`DEPLOY_<ENV>_WORKER_MONGO_URL` / `_STATUS_URL`. The example API's dependency IDs are `MONGO`, `REDIS`, `MEILISEARCH`,
 `NATS`, `SCYLLA`, `POSTGRES`, `FIREBASE`. With no child status link, a configured parent health URL is
 labelled **Backend health**. Missing Open/Status links render as disabled text.
 
 ## Backend health mappings
 
-Spreadaot API defaults to its existing top-level fields `mongo`, `redis`, `meilisearch`, `nats`, `scylla`,
-`postgres`, and adds `firebase`. Missing fields are Unknown; no synthetic Firebase status is inferred.
-Gonggong defaults to `components.mongodb.status` for its MongoDB child; customize it to your actual shape.
+The example API reads top-level fields `mongo`, `redis`, `meilisearch`, `nats`, `scylla`, `postgres` and
+`firebase`. Missing fields are Unknown; no synthetic Firebase status is inferred.
+The example worker reads `components.mongodb.status` for its MongoDB child; customize both to your actual shape.
 Mappings are dotted object paths. Arrays and dotted literal keys are not supported.
 
 For another backend shape, change the dependency metadata, for example:
@@ -69,8 +75,8 @@ For another backend shape, change the dependency metadata, for example:
   "statusPath": "components.database.status",
   "latencyPath": "components.database.latencyMs",
   "states": { "ready": "ok", "slow": "minor", "failed": "major" },
-  "urlEnv": "DEPLOY_STAGING_SPREADAOT_API_MONGO_URL",
-  "statusEnv": "DEPLOY_STAGING_SPREADAOT_API_MONGO_STATUS_URL"
+  "urlEnv": "DEPLOY_STAGING_API_MONGO_URL",
+  "statusEnv": "DEPLOY_STAGING_API_MONGO_STATUS_URL"
 }
 ```
 
@@ -89,8 +95,8 @@ in `/tmp/dragonfly-gatus/deployments.yml`, alongside the owned mirror configurat
 merges these files. Unconfigured deployments generate no check. Runtime files may contain resolved
 private URLs; bearer credentials remain environment references. No runtime files enter the repository.
 
-Default parent checks require HTTP 200 within three seconds, every two minutes. Spreadaot API preserves
-its six existing `UP` health conditions through `gatusConditions` (Firebase is optional). When changing
+Default parent checks require HTTP 200 within three seconds, every two minutes. The example API adds
+six `UP` health conditions through `gatusConditions` (Firebase is optional). When changing
 health shapes/accepted values, also update that deployment's `gatusConditions`; these are Gatus condition
 expressions, independent of display mappings. You can remove them to use the default HTTP-only check.
 Keep `GATUS_SLACK_WEBHOOK_URL` configured to retain alerts (three failures, two recoveries).
@@ -100,7 +106,7 @@ comma-separated, such as `slack,telegram`; set but blank turns them off. `config
 
 ## Others tab and server discovery
 
-Muxaase shows Live, Staging and Others as tabs below the Open Gatus toolbar. Others lists every
+Apps shows Live, Staging and Dev as tabs below the Open Gatus toolbar. Dev lists every
 Gatus check that is neither Live nor Staging, grouped by Gatus group: the server's own group first
 (`SERVER_NAME`), then other groups that discovered services name, then Dragonfly mirrors (Render,
 Modal, Koyeb from `config/gatus.yml`), then any group of your own.
@@ -137,20 +143,11 @@ the dashboard has no check until it runs again. Open uses `svc.url` or the manif
 Status links to the Gatus endpoint. Checks of your own go in `GATUS_CUSTOM_DIR` (default
 `config/gatus.d`), which no generator writes.
 
-## Legacy deployment fallback table
+## Legacy deployment fallbacks
 
-An explicitly set new variable wins, including an empty value. Fallbacks never cross environments.
-
-| New target | Legacy fallback |
-|---|---|
-| Staging Spreadaot dev Open URL | `ENV_SAOT_DEV_WEB_URL` |
-| Staging Spreadaot API health | `ENV_SAOT_DEV_API_URL`, then `ENV_STAGE_API_URL` if unset |
-| Staging Gonggong health | `ENV_GG_DEV_API_URL` |
-| Staging ntfy Open/check URL | `ENV_GG_DEV_NTFY_URL` |
-| Live Spreadaot API health | `ENV_PROD_API_URL` |
-
-`ENV_SAOT_DEV_NATS_URL`, `ENV_SAOT_DEV_MEILI_URL` no longer create standalone metrics/checks; use the
-nested health mappings and optional child links. `ENV_GRA_DEV_API_URL`, Local and GRA links were removed.
+A deployment can name older variables to fall back on while you move to new names: `legacyURL` for its
+Open URL, and `legacyHealth`, then `legacyHealthFallback`, for its health URL. An explicitly set new
+variable wins, including an empty value. Fallbacks never cross environments.
 Existing mirror defaults (`DF_RENDER_URL`, `DF_MODAL_URL`, `DF_KOYEB_URL`) and deploy scripts are retained.
 
 ## API, measurement sources and freshness
@@ -161,13 +158,13 @@ Existing mirror defaults (`DF_RENDER_URL`, `DF_MODAL_URL`, `DF_KOYEB_URL`) and d
 - `/deployments` returns `environments[]`, each with `id`, `label`, `services[]` and nested `dependencies[]`.
   The last environment is `others`: its services have `kind: check` and a `group`, its `groups[]`
   give the section order, and `measurementSource: none` marks a service without a check.
-  Each service includes `kind` (`website` or `backend`); omitted configuration defaults to `website`. Configured websites also return `gatusUrl`, used by the Status action. It uses Gatus’s returned endpoint key, or its pinned v5.37.0 normalization before the first result. Live and Staging keys remain distinct. Open still targets the website; unconfigured checks keep their setup explanation. Muxaase and Veccel use local official SVG favicons from `muxaase.com/favicon.svg` and `veccel.org/favicon.svg`, including Staging.
+  Each service includes `kind` (`website` or `backend`); omitted configuration defaults to `website`. Configured websites also return `gatusUrl`, used by the Status action. It uses Gatus’s returned endpoint key, or its pinned v5.37.0 normalization before the first result. Live and Staging keys remain distinct. Open still targets the website; unconfigured checks keep their setup explanation. A deployment's `icon` is an icon name (`mdi:`, `si:`, `di:`, `sh:`) or an image URL.
   It combines matching Gatus name/group results with a fresh backend health response. Its cache is one minute.
   `GATUS_API_URL` defaults to `http://127.0.0.1:8082/api/v1/endpoints/statuses`.
 - Both responses report `cachedAt` and `cacheSeconds`. Measurement timestamps identify when checks ran.
   Gatus results older than five minutes become Unknown/stale. Missing Gatus results remain Unknown.
   A current backend response can still supply health/dependencies when Gatus is unavailable.
-- `/status/providers/{ID}` returns a single normalized provider result on loopback only, even if omitted by `STATUS_BOARD`. External provider Gatus checks have been removed; Third Parties still consumes normalized provider status. The gateway does not route to this private API.
+- `/status/providers/{ID}` returns a single normalized provider result on loopback only, even if omitted by `STATUS_BOARD`. External provider Gatus checks have been removed; Platforms still consumes normalized provider status. The gateway does not route to this private API.
 - Provider `statusFormat: statuspage` parses `status.indicator`. Explicit JSON endpoints also support
   recognized Instatus `page.status` and known `status` string values. Unsupported formats stay Unknown.
 - `statusFormat: reachability` uses only HTTP reachability. A successful status website check never proves
@@ -180,10 +177,10 @@ All bridge API (`7801`), gateway (`7802`), Gatus (`8082`) and Glance (`8080`) li
 remain unchanged; only oauth2-proxy is exposed. It targets the gateway, which strips `/gatus` for
 Gatus requests and sends dashboard routes to Glance. The selective `/api/home/snapshots` route validates the Glance session against its `/home` page shell before returning cached Todo/GSE data; it does not forward browser requests to the private bridge listener.
 The pinned frontend is built for `/gatus/`, including assets, API calls, badge images, charts,
-manifest and router navigation. Open Gatus on Muxaase requires Google login; the dashboard also
-retains Glance's password lock. Sigina's separate UI remains at http://localhost:8881.
+manifest and router navigation. Open Gatus on Apps requires Google login; the dashboard also
+retains Glance's password lock.
 
-Muxaase updates deployment content in place every minute and Third Parties every five minutes while visible, skips overlapping requests,
+Apps updates deployment content in place every minute and Platforms every five minutes while visible, skips overlapping requests,
 and resumes when a hidden tab becomes visible. Failed refreshes keep the previous measurements and
 show an explicit notice. Last checked is measurement age, not cache age; Gatus is the measurement
 source. Configured entries without results say Awaiting first check, and old results say Stale.
