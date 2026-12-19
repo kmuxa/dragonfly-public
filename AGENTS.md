@@ -17,7 +17,7 @@ Run these from the repository root unless indicated:
 
 - Always use resources efficiently for every subsequent local run, build, and test request. On macOS, use Colima with the Docker runtime (`colima start --runtime docker --cpu 2 --memory 2`, then `docker context use colima`); never start or use Docker Desktop. On Linux, use the Docker CLI directly against the native Docker engine, without Colima.
 - On macOS, confirm Colima is running and the Docker context is `colima` before running containers or tests; run Go tests in a Go 1.27 container through Colima. On Linux, use the Docker CLI directly for container runs and tests. Reuse existing images and build caches, run focused checks first, avoid duplicate stacks and unnecessary rebuilds, and stop/remove temporary containers when finished. Stop Colima when no local workloads need it; leave requested app sessions running.
-- `cp .env.example .env`: prepare local configuration; fill in required values. Use `PUBLIC_URL=http://localhost:8000` and `OAUTH2_PROXY_COOKIE_SECURE=false` locally.
+- `cp .env.example .env`: prepare local configuration; fill in required values. Use `PUBLIC_URL=http://localhost:8000` and `OAUTH2_PROXY_COOKIE_SECURE=false` locally. After pulling, `./install.sh --env` adds settings new in `.env.example`, blank.
 - `docker build -t dragonfly .`: build the complete dashboard image.
 - `docker run --rm --name dragonfly-local --cpus 1 --memory 512m --env-file .env -p 127.0.0.1:8000:8000 dragonfly`: serve the dashboard at `http://localhost:8000`.
 - Inside `bridge/`, run `go test ./...` for tests, `go test -cover ./...` for coverage, and `go vet ./...` for static checks. Its `go.mod` requires Go 1.27.0.

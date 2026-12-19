@@ -46,7 +46,8 @@ Run it again at any time: it keeps what's set and asks only for what's missing.
 | Command | What it does |
 |---|---|
 | `./install.sh` | set up, or repair, everything |
-| `./install.sh --status` | is it running and shared, how many home lab checks, which checks failed recently, does the socket proxy answer |
+| `./install.sh --status` | is it running and shared, how many home lab checks, which checks failed recently, does the socket proxy answer, which settings `.env` lacks |
+| `./install.sh --env` | add settings that are new in `.env.example` to `.env`, blank, and say what each is for (install and `--update` do this too) |
 | `./install.sh --update` | `git pull`, rebuild and restart |
 | `./install.sh --telegram` | set up or change Telegram alerts |
 | `./install.sh --restart` | restart it, for example after editing your own checks |

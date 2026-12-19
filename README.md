@@ -100,6 +100,7 @@ docker context use colima
 
 ```bash
 cp .env.example .env   # fill in; PUBLIC_URL=http://localhost:8000 and OAUTH2_PROXY_COOKIE_SECURE=false
+./install.sh --env     # later: add settings that are new in .env.example, blank
 ```
 ```bash
 docker build -t dragonfly .   # rebuild only when application inputs change

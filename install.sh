@@ -4,6 +4,7 @@
 #   ./install.sh --update     pull the latest code, rebuild and restart
 #   ./install.sh --telegram   set up or change Telegram alerts
 #   ./install.sh --status     is it running, and what is it checking?
+#   ./install.sh --env        add settings new in .env.example to .env (works anywhere)
 #   ./install.sh --restart    restart it, e.g. after editing deploy/homelab/custom/
 #   ./install.sh --remove     stop and remove the container (settings are kept)
 # Add --no-serve to skip sharing it over Tailscale.
@@ -47,6 +48,54 @@ env_put() { # file key value: replace the line in place, or append it
     { print } END { if (!done) print ENVIRON["K"] "=" ENVIRON["V"] }' "$file" >"$tmp"
   chmod 600 "$tmp"
   mv "$tmp" "$file"
+}
+
+# Settings .env.example has that a .env lacks, one "KEY<tab>what it is" per line.
+# The explanation is the comment just above the key (or its group) in .env.example;
+# commented-out keys are optional overrides and are left out.
+missing_settings() { # env file
+  [[ -f $DIR/.env.example ]] || return 0
+  awk -v envfile="$1" '
+    BEGIN { while ((getline l < envfile) > 0) if (match(l, /^[A-Za-z_][A-Za-z0-9_]*=/)) have[substr(l, 1, RLENGTH - 1)] = 1 }
+    /^$/ || /^# *[A-Za-z_][A-Za-z0-9_]*=/ { hint = ""; incomment = 0; next }
+    /^#/ { t = $0; sub(/^# */, "", t); hint = incomment ? hint " " t : t; incomment = 1; next }
+    match($0, /^[A-Za-z_][A-Za-z0-9_]*=/) {
+      incomment = 0
+      k = substr($0, 1, RLENGTH - 1)
+      if (!(k in have)) print k "\t" (hint == "" ? "optional; see .env.example" : hint)
+    }' "$DIR/.env.example"
+}
+show_missing() { # lines from missing_settings
+  local key hint
+  while IFS=$'\t' read -r key hint; do
+    ((${#hint} <= 110)) || hint="${hint:0:107}..."
+    printf '      %s%s%s  %s\n' "$C_BOLD" "$key" "$C_OFF" "$hint"
+  done <<<"$1"
+}
+# Add what's missing, blank (the same as a new .env), and say what each is for.
+add_missing_settings() {
+  local missing key
+  missing=$(missing_settings "$ENV_FILE")
+  [[ -n $missing ]] || return 0
+  while IFS=$'\t' read -r key _; do env_put "$ENV_FILE" "$key" ""; done <<<"$missing"
+  warn "new settings added to $ENV_FILE, blank (fill in the ones you want, then run ./install.sh):"
+  show_missing "$missing"
+}
+# ./install.sh --env: also works off the server, e.g. for a local .env.
+env_command() {
+  say "Settings"
+  if [[ ! -f $ENV_FILE ]]; then
+    cp "$DIR/.env.example" "$ENV_FILE"
+    chmod 600 "$ENV_FILE"
+    ok "created $ENV_FILE from .env.example; fill in the Google login settings"
+    return 0
+  fi
+  if [[ -z $(missing_settings "$ENV_FILE") ]]; then
+    ok "$ENV_FILE has every setting in .env.example"
+    return 0
+  fi
+  add_missing_settings
+  step "blank means off or the default; restart Dragonfly after filling any in"
 }
 
 compose() { docker compose --project-directory "$DEPLOY" -f "$DEPLOY/compose.yml" "$@"; }
@@ -110,6 +159,7 @@ configure_login() {
     ok "created $ENV_FILE from .env.example"
   fi
   chmod 600 "$ENV_FILE"
+  add_missing_settings
 
   env_put "$ENV_FILE" PUBLIC_URL "$(url)"
   if ((SERVE)); then
@@ -345,7 +395,7 @@ publish() {
 # Container control needs the home lab's socket proxy. Without it everything
 # else still works, so this only warns and explains.
 check_control() {
-  local proxy reply others count
+  local proxy reply others count json
   proxy=$(compose exec -T dragonfly printenv DOCKER_PROXY_URL </dev/null 2>/dev/null) || proxy=""
   if [[ -z $proxy ]]; then
     step "container control is off (DOCKER_PROXY_URL is blank in $COMPOSE_ENV)"
@@ -353,8 +403,16 @@ check_control() {
   fi
   reply=$(compose exec -T dragonfly sh -c 'wget -q -T 3 -O - "$DOCKER_PROXY_URL/_ping" 2>&1' </dev/null 2>/dev/null) || true
   if [[ $reply == OK ]]; then
-    count=$(compose exec -T dragonfly wget -q -T 5 -O - http://127.0.0.1:7801/containers </dev/null 2>/dev/null | grep -o '"name":' | wc -l | tr -d ' ') || count=0
+    json=$(compose exec -T dragonfly wget -q -T 5 -O - http://127.0.0.1:7801/containers </dev/null 2>/dev/null) || json=""
+    count=$({ grep -o '"name":' <<<"$json" || true; } | wc -l | tr -d ' ')
     ok "container control: the socket proxy answers; $count labelled container(s) (dragonfly.control=true)"
+    if ((count == 0)); then
+      step "to list a container, label it in the home lab: deploy/homelab/README.md, \"Home lab side\""
+    elif [[ $json != *'"logsUrl"'* ]]; then
+      step "no Logs links: add a \"dozzle\" app to the home lab inventory, or set DOZZLE_URL in $ENV_FILE"
+    fi
+    [[ -z $json || $json == *'"metricsUrl"'* ]] ||
+      step "no Metrics link: add a \"beszel\" app to the home lab inventory, or set BESZEL_URL in $ENV_FILE"
     return 0
   fi
   # Whatever else is on the proxy network besides Dragonfly itself.
@@ -431,6 +489,12 @@ show_status() {
   if ((SERVE)); then
     if grep -q ":$PORT" <<<"$(tailscale serve status 2>/dev/null)"; then ok "shared at $(url)"; else warn "not shared over Tailscale (./install.sh shares it)"; fi
   fi
+  local missing
+  missing=$(missing_settings "$ENV_FILE")
+  if [[ -n $missing ]]; then
+    warn "settings in .env.example that $ENV_FILE lacks (./install.sh --env adds them, blank):"
+    show_missing "$missing"
+  fi
   running || return 0
   verify
   local failing
@@ -488,12 +552,14 @@ main() {
       --update) action=update ;;
       --telegram) action=telegram ;;
       --status) action=status ;;
+      --env) action="env" ;;
       --remove) action=remove ;;
       --restart) action=restart ;;
-      -h | --help) sed -n '2,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; return 0 ;;
+      -h | --help) sed -n '2,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; return 0 ;;
       *) die "unknown option $a (see --help)" ;;
     esac
   done
+  [[ $action == env ]] && { env_command; return 0; }
   load_settings
   preflight
   case $action in
