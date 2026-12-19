@@ -10,56 +10,6 @@
       "statusFormat": "statuspage"
     },
     {
-      "id": "ABSA",
-      "label": "ABSA",
-      "category": "Money",
-      "icon": "mdi:bank",
-      "announcements": "https://www.absa.com.gh/news/",
-      "feed": "",
-      "statusFormat": "reachability",
-      "newsOnly": true
-    },
-    {
-      "id": "FIDELITY",
-      "label": "Fidelity",
-      "category": "Money",
-      "icon": "mdi:bank-outline",
-      "announcements": "https://fidelitybank.com.gh/news/",
-      "feed": "",
-      "statusFormat": "reachability",
-      "newsOnly": true
-    },
-    {
-      "id": "BLACKSTAR",
-      "label": "Black Star",
-      "category": "Money",
-      "icon": "mdi:chart-line",
-      "announcements": "https://blackstaradvisory.com/",
-      "feed": "",
-      "statusFormat": "reachability",
-      "newsOnly": true
-    },
-    {
-      "id": "ICWEALTH",
-      "label": "IC Wealth",
-      "category": "Money",
-      "icon": "mdi:finance",
-      "announcements": "https://www.ic.africa/insights/all/",
-      "feed": "",
-      "statusFormat": "reachability",
-      "newsOnly": true
-    },
-    {
-      "id": "MOMO",
-      "label": "MTN MoMo",
-      "category": "Money",
-      "icon": "mdi:cellphone-nfc",
-      "announcements": "https://www.mtn.com/news/",
-      "feed": "",
-      "statusFormat": "reachability",
-      "newsOnly": true
-    },
-    {
       "id": "BITWARDEN",
       "label": "Bitwarden",
       "category": "Security",

@@ -194,7 +194,7 @@ func TestNewsOnlyProvidersExcludedFromStatus(t *testing.T) {
 	t.Setenv("STATUS_BOARD", "")
 	os.Unsetenv("STATUS_BOARD")
 	t.Cleanup(func() { statusAt = time.Time{} })
-	for _, selection := range []string{"", "WISE,ABSA,FIDELITY,BLACKSTAR,ICWEALTH,MOMO,GMAIL,gmail"} {
+	for _, selection := range []string{"", "WISE,GMAIL,gmail"} {
 		if selection != "" {
 			t.Setenv("STATUS_BOARD", selection)
 		}
