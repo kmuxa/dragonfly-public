@@ -38,6 +38,19 @@ For layout changes, run the container, inspect startup errors, and check desktop
 
 The existing commit uses a short imperative subject: `Add personal Glance dashboard with Google auth`. Follow that style. PRs should explain the change, list validation performed, link relevant issues, and include screenshots for visual changes.
 
+## Publishing to the public repository
+
+Home lab servers install and update from `kmuxa/dragonfly-public` (`./install.sh --update` pulls its `main`). Its history is separate from this repository's: the files match `dev`, but no commits are shared. Locally it is the `public` remote, tracked by the `public-main` branch. After `dev` is pushed, publish the new `dev` commits by cherry-picking them, then check that nothing differs:
+
+```bash
+git fetch public && git checkout public-main && git merge --ff-only public/main
+git cherry-pick <last-published-dev-commit>..dev
+git diff dev public-main --stat   # must print nothing
+git push public public-main:main
+```
+
+The last published `dev` commit is the one whose subject matches the tip of `public/main`. Never push `dev` or `main` to `public`, and never merge between the two histories.
+
 ## Security & Configuration
 
 Keep credentials and private ICS URLs in environment variables; `.env` is ignored. Document new variables in `.env.example`. Preserve loopback bindings for Glance and the bridge, and keep production cookies secure.
