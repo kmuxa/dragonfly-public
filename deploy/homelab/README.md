@@ -134,3 +134,100 @@ A check that is invalid, or that repeats the group and name of an existing check
 starting. Check `./install.sh --status` after adding one.
 
 Gatus history is kept inside the container and is lost when the container is recreated.
+
+## Container control
+
+The **Top consumers** widget on the Muxaase page lists the home lab containers you've marked as
+stoppable, heaviest RAM first. Each row has RAM and CPU bars and a state, and you can stop, start
+or restart the container. Stopping a container frees its RAM; neither stopping nor pausing frees
+disk, so the widget also shows `docker system df` totals with a **Reclaim disk** button, which
+removes unused build cache and dangling images. The buttons are plain HTML forms, with no
+JavaScript.
+
+A container stopped here is shown as **Stopped by you**. Its health check leaves Gatus's
+`homelab.yml` until it runs again, so Telegram stays quiet. Starting it from the dashboard
+clears the mark, and so does starting it any other way: Dragonfly looks every minute. The marks
+are kept in the `state` volume, so they survive a rebuild.
+
+How it stays safe:
+
+- Dragonfly never mounts the Docker socket. It talks only to a socket proxy on an internal
+  network, which accepts connections from `dragonfly` alone. The proxy allows container list,
+  inspect and stats, `docker system df`, start, stop and restart, and the two prunes. Create,
+  exec, delete and everything else are refused.
+- Only containers labelled `dragonfly.control=true` are listed. Before every action, Dragonfly
+  reads the container's labels from Docker again and acts on its exact name and id.
+- Every button press must come from the dashboard's own address (the `Origin` header must match
+  `PUBLIC_URL`) and carry a valid dashboard password session, on top of the Google login.
+- On the cloud copies, and anywhere `DOCKER_PROXY_URL` is unset, the widget is hidden and the
+  routes return 404.
+
+Settings:
+
+| Where | Setting | Meaning |
+|---|---|---|
+| `deploy/homelab/.env` | `DOCKER_PROXY_URL` | the socket proxy, default `http://socket-proxy:2375`; set it blank to turn control off |
+| `deploy/homelab/.env` | `DOCKER_PROXY_NETWORK` | the proxy's internal network, default `docker-proxy` (the installer creates it) |
+| `.env` | `BESZEL_URL`, `DOZZLE_URL` | optional: adds Metrics (Beszel) and Logs (Dozzle) links to each row |
+
+`./install.sh` and `./install.sh --status` check that the proxy answers. If it doesn't, they print
+what to do and carry on; everything else works without it.
+
+## Home lab side: what kmuxa/homelab must provide
+
+This repository doesn't change the home lab. These are the changes it needs:
+
+- [ ] **Limits on every long-running service.** Give each one `mem_limit` and `cpus`, so the bars
+  show usage against a real limit and one app can't starve the rest.
+- [ ] **Labels on the services you may stop.** Add `dragonfly.control=true` and
+  `dragonfly.url=https://…` (the app's address, which the row's name links to). If a container's
+  name and Compose service differ from its `id` in `monitoring.json`, also add
+  `dragonfly.check=<id>` so stopping it pauses the right check. **Never** label `dragonfly`,
+  `tailscale`, `socket-proxy`, or the Beszel hub or agent. Stopping any of these would cut off
+  the dashboard or its metrics.
+- [ ] **The socket proxy**, on an internal network only. Find the docker group's id with
+  `getent group docker | cut -d: -f3`. Create the network with
+  `docker network create --internal docker-proxy` if it doesn't exist yet, then add:
+
+  ```yaml
+  services:
+    socket-proxy:
+      image: wollomatic/socket-proxy:1
+      container_name: socket-proxy
+      restart: unless-stopped
+      user: "65534:${DOCKER_GID}"   # nobody, in the docker group
+      read_only: true
+      mem_limit: 64m
+      cpus: 0.25
+      cap_drop: [ALL]
+      security_opt: [no-new-privileges]
+      command:
+        - '-loglevel=info'
+        - '-listenip=0.0.0.0'
+        - '-allowfrom=dragonfly'
+        - '-allowGET=(/_ping|/v1\.[0-9]+/(containers/json|containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/(json|stats)|system/df))'
+        - '-allowPOST=/v1\.[0-9]+/(containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/(start|stop|restart)|images/prune|build/prune)'
+        - '-watchdoginterval=3600'
+        - '-stoponwatchdog'
+        - '-shutdowngracetime=5'
+      volumes:
+        - /var/run/docker.sock:/var/run/docker.sock:ro
+      networks: [docker-proxy]
+
+  networks:
+    docker-proxy:
+      external: true   # created with --internal: no route out, no published port
+  ```
+
+  The proxy adds `^` and `$` to each rule and matches the path alone, so these two rules are the
+  whole allowlist. Dragonfly's tests check the client against these exact lines.
+- [ ] **Dozzle behind the login.** Remove `DOZZLE_ENABLE_ACTIONS`, because starting and stopping
+  belongs to Dragonfly, and remove Dozzle's published port. Put Dozzle behind oauth2-proxy with
+  `DOZZLE_AUTH_PROVIDER=forward-proxy`, `DOZZLE_AUTH_HEADER_USER=X-Forwarded-User`,
+  `DOZZLE_AUTH_HEADER_EMAIL=X-Forwarded-Email` and
+  `DOZZLE_AUTH_HEADER_NAME=X-Forwarded-Preferred-Username`.
+- [ ] **Beszel with Google login.** In PocketBase, enable Google OAuth on the `users` collection,
+  with the redirect URL `<beszel-url>/api/oauth2-redirect`. Once Google login works, set
+  `DISABLE_PASSWORD_AUTH=true`.
+- [ ] **Later:** protect the host from load that doesn't run in a container, such as development
+  builds, with zram and earlyoom.

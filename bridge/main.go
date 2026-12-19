@@ -54,6 +54,15 @@ func main() {
 		log.Fatalf("monitoring configuration: %v", err)
 	}
 	inventory := os.Getenv("HOMELAB_INVENTORY")
+	// Container control is off unless DOCKER_PROXY_URL names a socket proxy.
+	if raw := os.Getenv("DOCKER_PROXY_URL"); raw != "" && !*providersOnly {
+		if control, err = newContainerControl(raw); err != nil {
+			log.Fatalf("container control: %v", err)
+		}
+		if control.origin == "" {
+			log.Printf("container control: PUBLIC_URL is not an http(s) address; every action will be refused")
+		}
+	}
 	if *gatusOutput != "" {
 		if err := writeGatusDeployments(*gatusOutput); err != nil {
 			log.Fatal(err)
@@ -80,6 +89,11 @@ func main() {
 		http.HandleFunc("/social", handleSocial)
 		http.HandleFunc("/todo", handleTodo)
 		http.HandleFunc("/markets/gse", handleGSE)
+		http.HandleFunc("GET /containers", handleContainers)
+		if control != nil {
+			log.Printf("container control: on, through the Docker socket proxy")
+			go control.watch(time.Minute)
+		}
 		// Warm and refresh Home snapshots without delaying listener startup.
 		startHomeSnapshots()
 		if inventory != "" {

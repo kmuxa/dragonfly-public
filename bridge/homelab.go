@@ -50,7 +50,17 @@ var (
 	homelabMu    sync.RWMutex
 	homelab      *homelabInventory
 	homelabEvery = 30 * time.Second // swapped in tests
+	homelabKick  = make(chan struct{}, 1)
 )
+
+// kickHomelab asks the watcher to rewrite homelab.yml now, e.g. after a
+// container was stopped or started from the dashboard.
+func kickHomelab() {
+	select {
+	case homelabKick <- struct{}{}:
+	default:
+	}
+}
 
 func currentHomelab() *homelabInventory {
 	homelabMu.RLock()
@@ -97,11 +107,13 @@ func readHomelab(path string) (*homelabInventory, error) {
 
 // homelabEndpoints mirrors the old home lab Gatus: apps every 2 minutes,
 // the internet DNS check every 5 minutes, alerts to Telegram by default.
+// Apps stopped from the dashboard have no check until they start again.
 func homelabEndpoints(inv *homelabInventory) []map[string]any {
 	alerts := gatusAlerts(configured("HOMELAB_ALERT_TYPE", "telegram"))
+	stopped := stoppedChecks()
 	endpoints := []map[string]any{}
 	for _, s := range inv.Services {
-		if s.HealthURL == "" {
+		if s.HealthURL == "" || stopped[s.ID] {
 			continue
 		}
 		endpoints = append(endpoints, map[string]any{"name": s.ID, "group": homelabGroup, "url": strings.ReplaceAll(s.HealthURL, "$", "$$"), "interval": "2m", "conditions": []string{"[STATUS] == 200"}, "alerts": alerts})
@@ -202,6 +214,11 @@ func (w *homelabWatcher) run(stop <-chan struct{}) {
 		case <-stop:
 			return
 		case <-t.C:
+		case <-homelabKick:
+			// The inventory is unchanged, but which apps are stopped is not.
+			if inv := currentHomelab(); inv != nil {
+				w.write(inv)
+			}
 		}
 	}
 }
@@ -249,10 +266,13 @@ func loadOthers(gatus []gatusStatus, inv *homelabInventory) deploymentEnvironmen
 		return s
 	}
 	if inv != nil {
+		stopped := stoppedChecks()
 		for _, svc := range inv.Services {
 			description, check := svc.Description, "HTTP"
 			if svc.HealthURL == "" {
 				check = "" // the page shows "No check"
+			} else if stopped[svc.ID] {
+				check, description = "", "Stopped from the dashboard · checks resume when it starts"
 			}
 			icon := svc.Icon
 			if icon == "" {

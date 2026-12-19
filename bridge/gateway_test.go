@@ -26,7 +26,7 @@ func TestGatewayRoutes(t *testing.T) {
 	defer gatus.Close()
 	glanceURL, _ := url.Parse(glance.URL)
 	gatusURL, _ := url.Parse(gatus.URL)
-	gateway := newGateway(glanceURL, gatusURL)
+	gateway := newGateway(glanceURL, gatusURL, nil)
 	for _, tc := range []struct{ path, want string }{
 		{"/home", "glance GET /home"},
 		{"/services", "glance GET /services"},
@@ -58,7 +58,7 @@ func TestGatewayRedirectsAndUnavailableUpstreams(t *testing.T) {
 		http.Redirect(w, r, "/?from=index", http.StatusMovedPermanently)
 	}))
 	u, _ := url.Parse(upstream.URL)
-	gateway := newGateway(u, u)
+	gateway := newGateway(u, u, nil)
 	for _, tc := range []struct {
 		path, location string
 		status         int
@@ -103,7 +103,7 @@ func TestHomeRefreshRequiresGlanceSession(t *testing.T) {
 	}))
 	defer upstream.Close()
 	u, _ := url.Parse(upstream.URL)
-	gateway := newGateway(u, u)
+	gateway := newGateway(u, u, nil)
 	for _, authorized := range []bool{false, true} {
 		r := httptest.NewRequest("GET", "/api/home/snapshots", nil)
 		if authorized {
