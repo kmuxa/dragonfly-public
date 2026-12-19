@@ -480,10 +480,10 @@ install() {
 }
 
 main() {
-  local action=install a
+  local action=install a rerun=()
   for a in "$@"; do
     case $a in
-      --no-serve) SERVE=0 ;;
+      --no-serve) SERVE=0 rerun+=(--no-serve) ;;
       --update) action=update ;;
       --telegram) action=telegram ;;
       --status) action=status ;;
@@ -497,7 +497,12 @@ main() {
   preflight
   case $action in
     install) install ;;
-    update) update; install ;;
+    update)
+      update
+      # Bash has already read this copy of the script; finish with the one just
+      # pulled, so a new version's install steps (networks, settings) run too.
+      exec "$DIR/install.sh" "${rerun[@]}"
+      ;;
     status) show_status ;;
     remove) remove ;;
     restart)

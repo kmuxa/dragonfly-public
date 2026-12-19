@@ -72,8 +72,8 @@ If the home lab's old Gatus still holds port 8882, the installer says so. Remove
 cd ~/dragonfly && ./install.sh --update
 ```
 
-This pulls the latest code (`git pull --ff-only`), rebuilds the image, restarts the container and
-checks it comes back, with no questions asked. These files are never in Git, so updating keeps
+This pulls the latest code (`git pull --ff-only`), then runs the newly pulled installer, which
+rebuilds the image, restarts the container and checks it comes back, with no questions asked. These files are never in Git, so updating keeps
 them: `.env` (logins, password hash, secrets, alert settings), `deploy/homelab/.env` (paths and
 port) and your checks in `deploy/homelab/custom/`. The only thing lost is the Gatus check history,
 which lives inside the container and starts fresh whenever the container is recreated.
@@ -84,9 +84,13 @@ which lives inside the container and starts fresh whenever the container is recr
   `git stash`, run `./install.sh --update`, then `git stash pop`.
 - **Repository moved:** if the project moves to a new address, point your copy at it with
   `git remote set-url origin NEW-URL`, then run `./install.sh --update`.
-- **Container control:** versions with the Top consumers widget create the internal
-  `docker-proxy` network on update, then warn until the home lab runs the socket proxy. Nothing
-  else changes until then. Once the proxy and labels are in place ([Container
+- **Updating from a version before container control:** older installers finish an update with
+  their own, old steps, which don't create the `docker-proxy` network the new `compose.yml`
+  needs. Update this once with `git pull --ff-only && ./install.sh` instead. If you already ran
+  `./install.sh --update` and it stopped with "network docker-proxy declared as external, but
+  could not be found", run `./install.sh`. Later updates rerun the pulled installer themselves.
+- **Container control:** after updating, the installer warns until the home lab runs the socket
+  proxy; nothing else changes until then. Once the proxy and labels are in place ([Container
   control](#container-control)), `./install.sh --status` confirms it; no restart is needed.
 - **Home lab updates:** update the home lab on its own (`git pull`, then
   `services/install.sh --update` in `~/homelab`). Dragonfly notices the rewritten
