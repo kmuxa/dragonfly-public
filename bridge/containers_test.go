@@ -543,7 +543,7 @@ func TestReturnPath(t *testing.T) {
 }
 
 func TestFormatBytes(t *testing.T) {
-	for n, want := range map[int64]string{0: "0 B", 1023: "1023 B", 1536: "1.5 KiB", 512 << 20: "512 MiB", 5 << 20: "5.0 MiB", 150 << 30: "150 GiB", -5: "0 B"} {
+	for n, want := range map[int64]string{0: "0 B", 1023: "1023 B", 1536: "1.5 KiB", 512 << 20: "512 MiB", 5 << 20: "5.0 MiB", 150 << 30: "150 GiB", 64 << 20: "64 MiB", -5: "0 B"} {
 		if got := formatBytes(n); got != want {
 			t.Errorf("%d: %q, want %q", n, got, want)
 		}

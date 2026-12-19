@@ -878,7 +878,7 @@ func formatBytes(n int64) string {
 			break
 		}
 	}
-	if value >= 100 {
+	if value >= 10 {
 		return fmt.Sprintf("%.0f %s", value, suffix)
 	}
 	return fmt.Sprintf("%.1f %s", value, suffix)
