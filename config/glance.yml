@@ -38,7 +38,7 @@ theme:
   negative-color: 4 70 66
   contrast-multiplier: 1.2
   text-saturation-multiplier: 1
-  custom-css-file: /assets/dragonfly.css?v=20261009-2
+  custom-css-file: /assets/dragonfly.css?v=20261219-1
   presets:
     sigina:
       background-color: 215 28 17

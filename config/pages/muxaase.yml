@@ -108,3 +108,73 @@
               url: http://127.0.0.1:7801/deployments
               options: { environment: others }
               template: *deployments-template
+
+        # Home lab container control. Hidden (CSS) when DOCKER_PROXY_URL is unset,
+        # e.g. on the cloud copies. Plain forms post to the gateway, no JavaScript;
+        # a 1s cache so the page shows the new state right after an action.
+        - type: custom-api
+          title: Top consumers
+          css-class: df-containers-widget
+          cache: 1s
+          url: http://127.0.0.1:7801/containers
+          template: |
+            {{ if eq .Response.StatusCode 404 }}<div class="df-containers-off"></div>
+            {{ else if ne .Response.StatusCode 200 }}
+            <p class="color-negative">Container control is unavailable{{ with .JSON.String "error" }}: {{ . }}{{ end }}.</p>
+            <p class="size-h6 color-subdue">Is the home lab's socket proxy running? Check with ./install.sh --status on the server.</p>
+            {{ else }}
+            {{ if .JSON.Exists "flash" }}<p class="df-flash {{ if .JSON.Bool "flash.ok" }}df-flash-ok{{ else }}df-flash-error{{ end }}" role="status">{{ .JSON.String "flash.message" }}</p>{{ end }}
+            <p class="size-h6 color-subdue margin-bottom-10">Home lab containers labelled dragonfly.control=true, heaviest RAM first. Stopping frees RAM and pauses the app's check until you start it; Reclaim disk frees disk.</p>
+            {{ $metrics := .JSON.String "metricsUrl" }}
+            {{ $rows := .JSON.Array "containers" }}
+            {{ if eq (len $rows) 0 }}<p class="color-subdue">No container is labelled dragonfly.control=true yet. See deploy/homelab/README.md.</p>{{ end }}
+            <ul class="df-containers">
+            {{ range $rows }}{{ $name := .String "name" }}
+              <li class="df-ct" id="df-container-{{ $name }}" data-df-search data-name="{{ $name }}" data-context="Muxaase · Top consumers">
+                <div class="df-ct-head">
+                  {{ if .String "url" }}<a class="df-ct-name color-highlight" href="{{ .String "url" }}" target="_blank" rel="noreferrer">{{ $name }}</a>{{ else }}<span class="df-ct-name color-highlight">{{ $name }}</span>{{ end }}
+                  {{ $state := .String "state" }}
+                  {{ if .Bool "running" }}<span class="df-pill df-pill-ok">Running</span>
+                  {{ else if .Bool "stoppedByYou" }}<span class="df-pill df-pill-idle">Stopped by you</span>
+                  {{ else if or (eq $state "restarting") (eq $state "paused") }}<span class="df-pill df-pill-warn">{{ if eq $state "paused" }}Paused{{ else }}Restarting{{ end }}</span>
+                  {{ else if eq $state "created" }}<span class="df-pill df-pill-idle">Created</span>
+                  {{ else }}<span class="df-pill df-pill-bad">Stopped</span>{{ end }}
+                </div>
+                <p class="size-h6 color-subdue df-ct-image">{{ .String "image" }} · {{ .String "status" }}</p>
+                {{ if .Bool "running" }}{{ if .Bool "measured" }}
+                <div class="df-meters size-h6">
+                  <span>RAM</span><span class="df-meter" aria-hidden="true"><span style="width: {{ .Int "memBar" }}%"></span></span><span class="df-meter-text">{{ .String "memText" }}</span>
+                  <span>CPU</span><span class="df-meter" aria-hidden="true"><span style="width: {{ .Int "cpuBar" }}%"></span></span><span class="df-meter-text">{{ .String "cpuText" }}</span>
+                </div>
+                {{ else }}<p class="size-h6 color-subdue">Measuring…</p>{{ end }}{{ end }}
+                <div class="df-ct-actions size-h6">
+                  {{ if .Bool "running" }}
+                  <form method="post" action="/api/containers/{{ $name }}/stop"><button type="submit" class="df-btn df-btn-stop" aria-label="Stop {{ $name }}">Stop</button></form>
+                  <form method="post" action="/api/containers/{{ $name }}/restart"><button type="submit" class="df-btn" aria-label="Restart {{ $name }}">Restart</button></form>
+                  {{ else }}
+                  <form method="post" action="/api/containers/{{ $name }}/start"><button type="submit" class="df-btn df-btn-start" aria-label="Start {{ $name }}">Start</button></form>
+                  {{ end }}
+                  {{ if $metrics }}<a class="df-ct-link" href="{{ $metrics }}" target="_blank" rel="noreferrer">Metrics</a>{{ end }}
+                  {{ with .String "logsUrl" }}<a class="df-ct-link" href="{{ . }}" target="_blank" rel="noreferrer">Logs</a>{{ end }}
+                </div>
+              </li>
+            {{ end }}
+            </ul>
+            <div class="df-disk">
+              <div class="df-disk-totals">
+                <p class="color-highlight">Disk</p>
+                {{ if .JSON.Exists "disk.measuredAt" }}
+                <p class="size-h6">Images {{ .JSON.String "disk.imagesText" }} · build cache {{ .JSON.String "disk.buildCacheText" }} · dangling images {{ .JSON.String "disk.danglingText" }}</p>
+                <p class="size-h6 color-subdue">About {{ .JSON.String "disk.reclaimableText" }} reclaimable · measured <span {{ .JSON.String "disk.measuredAt" | parseTime "rfc3339" | toRelativeTime }}></span> ago{{ with .JSON.String "disk.error" }} · last refresh failed: {{ . }}{{ end }}</p>
+                {{ else if .JSON.String "disk.error" }}<p class="size-h6 color-negative">{{ .JSON.String "disk.error" }}</p>
+                {{ else }}<p class="size-h6 color-subdue">Measuring…</p>{{ end }}
+              </div>
+              <details class="df-confirm size-h6">
+                <summary class="df-btn">Reclaim disk</summary>
+                <form method="post" action="/api/disk/prune">
+                  <p>Removes unused build cache and dangling images. Containers, their images and volumes stay.</p>
+                  <button type="submit" class="df-btn df-btn-stop">Reclaim now</button>
+                </form>
+              </details>
+            </div>
+            {{ end }}
