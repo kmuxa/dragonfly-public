@@ -153,7 +153,7 @@ html[data-scheme="light"] .df-row-icon-flat { filter: none; }
 }
 .df-row-links a:hover, .df-row-links a:focus-visible { color: var(--accent); background: color-mix(in srgb, var(--accent) 24%, transparent); }
 .df-row-links span[aria-disabled] { color: var(--color-text-subdue); }
-/* Dependency-rich Spreadaot spans the page; smaller backends share a row. */
+/* The backend app with its dependencies spans the page; standalone backends share a row. */
 .df-provider-wide { grid-column: 1 / -1; }
 .df-service-grid {
   display: grid;
@@ -238,19 +238,10 @@ html[data-scheme="light"] .df-row-icon-flat { filter: none; }
 .df-search input::placeholder { color: var(--color-text-subdue); opacity: 1; }
 html[data-scheme="light"] .df-search input { color-scheme: light; }
 
-/* ── Container control (Muxaase › Top consumers) ─────────── */
-/* Off without DOCKER_PROXY_URL (cloud copies): hide the whole widget. */
-.df-containers-widget:has(.df-containers-off) { display: none; }
-.df-containers {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
-  gap: 16px;
-}
-.df-containers > li { margin: 0 !important; padding: 0 !important; border: 0 !important; min-width: 0; }
-.df-ct { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px !important; border: 1px solid var(--color-separator) !important; border-radius: var(--border-radius); overflow-wrap: anywhere; }
-.df-ct-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.df-ct-name { font-size: 1.5rem; min-width: 0; }
-a.df-ct-name:hover, a.df-ct-name:focus-visible { color: var(--accent); }
+/* ── Container and service control (Apps › Dev rows) ─────── */
+.df-controlled { display: flex; flex-direction: column; gap: 10px; }
+.df-row-control { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--color-separator); overflow-wrap: anywhere; }
+.df-ct-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .df-ct-image { color: color-mix(in srgb, var(--color-text-subdue) 60%, var(--color-text-highlight)); }
 .df-pill { flex-shrink: 0; padding: 2px 10px; border-radius: 999px; font-size: 1.1rem; white-space: nowrap; border: 1px solid currentColor; }
 .df-pill-ok { color: var(--color-positive); background: color-mix(in srgb, var(--color-positive) 14%, transparent); }
@@ -292,7 +283,5 @@ a.df-ct-name:hover, a.df-ct-name:focus-visible { color: var(--accent); }
 .df-confirm[open] summary { margin-bottom: 8px; }
 .df-confirm form { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; max-width: 340px; }
 @media (max-width: 600px) {
-  .df-containers { gap: 12px; }
-  .df-ct { padding: 12px !important; }
   .df-ct-actions .df-btn { min-height: 40px; padding: 6px 14px; }
 }

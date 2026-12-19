@@ -5,11 +5,11 @@
 Dragonfly is a personal Glance dashboard behind Google authentication. `entrypoint.sh` starts oauth2-proxy, Glance, and a Go calendar bridge in one container; only the proxy is externally accessible.
 
 - `config/glance.yml`: shared settings and page includes.
-- `config/pages/`: Home, Third Parties (`services`), and Muxaase YAML layouts. Muxaase shows Live, Staging and Others as tabs.
+- `config/pages/`: Home, Apps (`apps`), and Platforms (`platforms`) YAML layouts. Apps shows Live, Staging and Dev as tabs; Dev rows carry container and native-service controls.
 - `assets/`: dashboard CSS, branding images, and icons.
 - `bridge/`: independent Go module converting ICS feeds into JSON; calendar, provider, news, deployment, server-discovery, and container-control tests live in `*_test.go`, with fixtures in `testdata/`.
 - `config/monitoring.json`: non-secret provider inventory, environment-specific deployments, dependency mappings, and news sources.
-- `Dockerfile`, `render.yaml`, and `deploy/`: container build and Render, Koyeb, and Modal deployment configuration; `install.sh` sets up and runs the dashboard on a server of your own from `deploy/server/`: it discovers every container, reads service manifests (`~/.config/services.d/*.json`), installs the `dragonfly-facts.timer` host timer (`deploy/server/facts.py`) for native services, and sets up Telegram alerts. Check it with `shellcheck -S warning install.sh`.
+- `Dockerfile`, `render.yaml`, and `deploy/`: container build and Render, Koyeb, and Modal deployment configuration; `install.sh` sets up and runs the dashboard on a server of your own from `deploy/server/`: it discovers every container, reads service manifests (`~/.config/services.d/*.json`), installs the `dragonfly-facts.timer` host timer (`deploy/server/facts.py`) for native services and `dragonfly-control.path` (`deploy/server/control.py`) to start, stop and restart them, and sets up Telegram alerts. Check it with `shellcheck -S warning install.sh`.
 
 ## Build, Test, and Development Commands
 
@@ -33,6 +33,10 @@ Use lowercase, hyphenated page filenames and slugs, such as `third-parties.yml`.
 Bridge tests use Go's `testing` and `net/http/httptest`; name files `*_test.go` and functions `TestXxx`. Cover recurrence, all-day dates, filtering, limits, and missing feeds when changing calendar behavior. No minimum coverage threshold is configured.
 
 For layout changes, run the container, inspect startup errors, and check desktop/mobile layouts and light/dark themes.
+
+## Versioning
+
+`VERSION` holds the release number (semantic versioning). The image bakes it in with the git commit (`/app/version`, e.g. `1.0.0 (a1b2c3d)`), shown in the page footer, by `./install.sh --version`/`--status`, and at startup. Bump `VERSION` in the commit that changes behaviour users notice: patch for fixes, minor for features, major for breaking changes (renamed pages, removed settings).
 
 ## Commit & Pull Request Guidelines
 

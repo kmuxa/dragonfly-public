@@ -4,7 +4,7 @@ ui:
   link: /gatus/
   buttons:
     - name: Dashboard
-      link: /muxaase
+      link: /apps
   favicon:
     default: /gatus/favicon.ico
     size16x16: /gatus/favicon-16x16.png

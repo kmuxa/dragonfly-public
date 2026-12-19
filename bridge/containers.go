@@ -512,13 +512,28 @@ func (c *containerControl) protected(id, name, image string, labels map[string]s
 }
 
 // shown: every running container, and a stopped one only if it was stopped
-// here or is labelled svc.control=true, so finished one-off jobs stay out.
+// here, is labelled svc.control=true or is a Dev row (meant to run: it
+// restarts on its own or a manifest names it), so finished one-off jobs stay out.
 func shown(name, state string, labels map[string]string, marks map[string]stoppedMark) bool {
 	if labels[controlLabel] == "false" {
 		return false
 	}
 	_, marked := marks[name]
-	return isRunning(state) || marked || labels[controlLabel] == "true"
+	return isRunning(state) || marked || labels[controlLabel] == "true" || devRow(name)
+}
+
+// devRow: discovery lists this container as a row of Apps › Dev.
+func devRow(name string) bool {
+	snap := currentServer()
+	if snap == nil {
+		return false
+	}
+	for _, s := range snap.Services {
+		if s.Container == name {
+			return true
+		}
+	}
+	return false
 }
 
 // appURL is the svc.url label, else the url of the manifest the container
@@ -569,7 +584,7 @@ func (c *containerControl) returnPath(referer string) string {
 	if err == nil && originOf(referer) == c.origin && c.origin != "" && pagePathRE.MatchString(u.Path) {
 		return u.Path
 	}
-	return "/muxaase"
+	return "/apps"
 }
 
 func (c *containerControl) setFlash(ok bool, format string, args ...any) {
@@ -809,14 +824,7 @@ func (c *containerControl) snapshot(ctx context.Context) (containersResponse, er
 		}
 	}
 	sort.SliceStable(resp.Containers, func(i, j int) bool {
-		a, b := resp.Containers[i], resp.Containers[j]
-		if a.MemUsed != b.MemUsed {
-			return a.MemUsed > b.MemUsed
-		}
-		if a.Running != b.Running {
-			return a.Running
-		}
-		return a.Name < b.Name
+		return strings.ToLower(resp.Containers[i].Name) < strings.ToLower(resp.Containers[j].Name)
 	})
 	resp.Disk = c.disk
 	if c.flash.Message != "" && time.Since(c.flash.at) < flashTTL {
@@ -955,7 +963,8 @@ func (c *containerControl) prune(ctx context.Context) (string, error) {
 		formatBytes(build.SpaceReclaimed+images.SpaceReclaimed), formatBytes(build.SpaceReclaimed), formatBytes(images.SpaceReclaimed)), nil
 }
 
-// handleContainers serves the Top consumers widget on the private bridge port.
+// handleContainers serves the container list on the private bridge port; /dev
+// joins it to the Dev rows.
 func handleContainers(w http.ResponseWriter, r *http.Request) {
 	if control == nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "container control is off"})

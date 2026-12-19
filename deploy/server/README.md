@@ -1,7 +1,7 @@
 # Dragonfly on a server of your own
 
 A copy of the full Dragonfly dashboard can run on a server of your own. It shows everything
-that runs there under **Muxaase › Others**, checks it with Gatus and alerts when something that
+that runs there under **Apps › Dev**, A to Z, checks it with Gatus and alerts when something that
 should be running stops. That covers containers and native services:
 
 - **Every container**, however it was started (Compose, `docker run`, any installer), through
@@ -10,8 +10,8 @@ should be running stops. That covers containers and native services:
   describes them in a [service manifest](#service-manifests). A small user timer on the host checks
   them, because the container can't see them.
 
-The cloud copies (Render, Modal, Koyeb) can't see a server, so their Others tab shows only the
-Dragonfly mirrors and any extra checks.
+The cloud copies (Render, Modal, Koyeb) can't see a server, so their Dev tab shows only any extra
+checks you add.
 
 ## Install
 
@@ -45,6 +45,8 @@ The installer then:
   group that owns the Docker socket;
 - installs and starts `dragonfly-facts.timer` (systemd `--user`), and lets your user timers run
   while you're logged out (`loginctl enable-linger`, which asks for sudo);
+- installs and starts `dragonfly-control.path`, which carries out Start, Stop and Restart for
+  native services (see [Native services](#native-services));
 - builds the image (several minutes and about 1 GB of memory the first time);
 - starts the container and waits for it to answer;
 - shares it on your tailnet with `tailscale serve`, which asks for sudo;
@@ -58,6 +60,7 @@ Run it again at any time: it keeps what's set and asks only for what's missing.
 | `./install.sh --status` | is it running and shared, how many services and checks, rejected manifests, how fresh the host facts are, which checks failed recently, does the socket proxy answer, which settings `.env` lacks |
 | `./install.sh --env` | add settings that are new in `.env.example` to `.env`, blank, and say what each is for (install and `--update` do this too) |
 | `./install.sh --update` | `git pull`, rebuild and restart |
+| `./install.sh --version` | the running version, e.g. `1.0.0 (a1b2c3d)`, and whether it matches the code checked out here (`--status` shows it too) |
 | `./install.sh --telegram` | set up or change Telegram alerts |
 | `./install.sh --restart` | restart it, for example after editing your own checks |
 | `./install.sh --remove` | stop and remove the container and the facts timer (settings are kept) |
@@ -67,7 +70,7 @@ Settings live in two files, both ignored by Git:
 
 - `.env` holds logins, alerts and optional widget tokens (`ICS_MINE`, `TODOIST_TOKEN`,
   `TMDB_TOKEN`); see `.env.example`. Run `./install.sh` after editing it.
-- `deploy/server/.env` holds `SERVER_NAME` (default: the host name, the heading in Others),
+- `deploy/server/.env` holds `SERVER_NAME` (default: the host name, the heading in Dev),
   `SERVICES_DIR` (default `~/.config/services.d`), `FACTS_DIR` (default `~/.local/state/dragonfly`),
   `MONITOR_NETWORK` (default: the network most manifests name, else `services`),
   `DOCKER_PROXY_NETWORK` (default `docker-proxy`) and `DRAGONFLY_PORT` (default `8882`). Set these
@@ -148,9 +151,9 @@ skipped; `./install.sh --status` lists them.
 | `unit` | a systemd unit that must be active: `user:name.service` or `system:name.service` (also `.timer`, `.socket`, `.mount`, `.path`) |
 | `container` | the container name or Compose service it runs as, when that differs from `id`. The manifest then describes that container's row |
 | `network` | the Docker network its `healthUrl` resolves on; the installer joins the one most manifests name |
-| `group` | a heading of its own in Others (default: `SERVER_NAME`) |
+| `group` | a heading of its own in Dev (default: `SERVER_NAME`) |
 | `icon` | `si:`, `di:`, `sh:` or `mdi:` name, or a URL (default `di:<id>`) |
-| `role` | `metrics` or `logs`: its `url` is the Metrics or Logs link in Top consumers (Logs expects a Dozzle-style `<url>/container/<id>`) |
+| `role` | `metrics` or `logs`: its `url` is the Metrics or Logs link on container rows in Dev (Logs expects a Dozzle-style `<url>/container/<id>`) |
 | `alert` | `true` or `false`, overriding the default described above |
 
 Unknown keys are ignored, so installers can add their own. A manifest matches a container when its
@@ -165,11 +168,11 @@ Nothing needs a label. These are optional, on a service's Compose definition:
 |---|---|
 | `svc.control=false` | hides the container everywhere |
 | `svc.control=protect` | keeps its Stop/Start/Restart buttons off |
-| `svc.control=true` | lists it in Top consumers even when stopped |
+| `svc.control=true` | keeps its controls in Dev even when stopped |
 | `svc.url=https://…` | links its name (otherwise a matching manifest's `url`) |
 | `svc.health=http://…` | the health URL to check instead of the container state |
 | `svc.alert=true\|false` | alert, or not, whatever its restart policy |
-| `svc.group=…` | a heading of its own in Others |
+| `svc.group=…` | a heading of its own in Dev |
 | `svc.check=<id>[,<id>…]` | the manifest ids it serves, so stopping it pauses their checks too |
 
 ## Your own checks
@@ -179,7 +182,7 @@ ignored by Git, so private addresses stay out of the repository. The container c
 Gatus's config directory at startup, so run `./install.sh --restart` after editing them; a restart
 keeps the check history. The generator only ever replaces its own files (`providers.yml`,
 `runtime.yml`, `ui.yml`, `deployments.yml` and `server.yml`) and never touches these. Give each check
-its own `group`, which appears as its own heading under Others. On any other host, set
+its own `group`, which appears as its own heading under Dev. On any other host, set
 `GATUS_CUSTOM_DIR` or mount a folder at `/app/config/gatus.d`.
 
 ```yaml
@@ -198,12 +201,11 @@ starting. Check `./install.sh --status` after adding one.
 
 ## Container control
 
-The **Top consumers** widget on the Muxaase page lists every running container on the server,
-heaviest RAM first. New containers appear on their own, whichever stack started them. Each row has
-RAM and CPU bars and a state, and you can stop, start or restart the container. Stopping a container
-frees its RAM; neither stopping nor pausing frees disk, so the widget also shows `docker system df`
-totals with a **Reclaim disk** button, which removes unused build cache and dangling images. The
-buttons are plain HTML forms, with no JavaScript.
+Every container's row on **Apps › Dev** (A to Z) carries its controls. New containers appear on
+their own, whichever stack started them. Each has RAM and CPU bars and a state, and you can stop,
+start or restart it. Stopping a container frees its RAM; neither stopping nor pausing frees disk, so
+the foot of the tab also shows `docker system df` totals with a **Reclaim disk** button, which
+removes unused build cache and dangling images. The buttons are plain HTML forms, with no JavaScript.
 
 A container stopped here is shown as **Stopped by you**. Its checks leave `server.yml` until it runs
 again, so no alert is sent. Starting it from the dashboard clears the mark, and so does starting it
@@ -223,12 +225,32 @@ How it stays safe:
   container from Docker again and acts on its exact name and id.
 - Every button press must come from the dashboard's own address (the `Origin` header must match
   `PUBLIC_URL`) and carry a valid dashboard password session, on top of the Google login.
-- On the cloud copies, and anywhere `DOCKER_PROXY_URL` is unset, the widget is hidden and the
+- On the cloud copies, and anywhere `DOCKER_PROXY_URL` is unset, rows show no controls and the
   routes return 404.
+
+### Native services
+
+A native service whose manifest names a `unit`, and no `container`, gets **Start**, **Stop** and
+**Restart** on its Dev row too, with its systemd state. The container can't reach systemd, so a
+button press drops a small request file into `~/.local/state/dragonfly/requests` (mode `2770`,
+your group; the container joins that group through `CONTROL_GID`). `dragonfly-control.path` sees it
+and runs `control.py` as you, which:
+
+- removes the request first, so it can never run twice, and ignores one older than two minutes;
+- acts only on start, stop or restart, and only on the unit the manifest names: the request carries
+  an id, never a unit;
+- runs `systemctl [--user] --no-ask-password <action> -- <unit>` and writes the answer to
+  `control.json` next to the host facts, then refreshes the facts, so the page shows the new state.
+
+The dashboard waits up to 20 seconds for the answer and shows it at the top of the tab. A `system:`
+unit needs a polkit rule or sudoers entry that lets you manage it; otherwise its buttons report
+systemd's "Access denied". Stopping marks the service **Stopped by you** and pauses its check, as for
+containers; it resumes once the unit is active again.
 
 The host timer runs as you, reads only the manifest folder, runs only `systemctl is-active` for
 units that pass the rules above, and requests only loopback `http(s)` addresses, without following
-redirects. The container gets the manifest and facts folders read-only, and nothing else of yours.
+redirects. The container gets the manifest and facts folders read-only and the requests folder
+writable, and nothing else of yours.
 
 Settings:
 

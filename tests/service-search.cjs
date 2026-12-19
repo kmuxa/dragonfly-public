@@ -28,7 +28,7 @@ const origin = process.env.SEARCH_TEST_ORIGIN || 'http://127.0.0.1:8003';
       };
     });
     const content = {};
-    for (const slug of ['muxaase', 'services']) {
+    for (const slug of ['apps', 'platforms']) {
       const response = await context.request.get(`${origin}/api/pages/${slug}/content/`);
       assert.equal(response.status(), 200);
       content[slug] = await response.text();
@@ -55,7 +55,7 @@ const origin = process.env.SEARCH_TEST_ORIGIN || 'http://127.0.0.1:8003';
     await page.route('**/api/pages/*/content/', async (route) => {
       requests++;
       const slug = new URL(route.request().url()).pathname.split('/')[3];
-      if (slug === 'muxaase') await gate;
+      if (slug === 'apps') await gate;
       await route.fulfill({ status: 200, contentType: 'text/html', body: content[slug] });
     });
     await query.fill('   ');
@@ -70,13 +70,13 @@ const origin = process.env.SEARCH_TEST_ORIGIN || 'http://127.0.0.1:8003';
     assert.equal(await options.count(), 5, 'Duplicate MongoDB cards retain environment and parent context');
     await search('STAGING mongo GONGGONG');
     assert.equal(await options.count(), 1, 'Case-insensitive AND matching on parent and environment');
-    assert((await options.innerText()).includes('Muxaase · Staging'));
+    assert((await options.innerText()).includes('Apps · Staging'));
     await search('unmatched-service');
     assert.equal(await options.count(), 0);
     assert((await searchStatus.innerText()).includes('No matching'));
     await search('spreadaot');
     assert.match(await options.first().locator('strong').innerText(), /spreadaot/i, 'Names rank before parent context');
-    await search('muxaase');
+    await search('apps');
     assert((await options.count()) > 20);
     assert(await page.locator('#df-service-results').evaluate((el) => el.scrollHeight > el.clientHeight));
     assert.equal(requests, 2, 'The index is cached in memory');
@@ -91,11 +91,11 @@ const origin = process.env.SEARCH_TEST_ORIGIN || 'http://127.0.0.1:8003';
     await page.unroute('**/api/pages/*/content/');
     await query.press('ArrowDown');
     await query.press('Enter');
-    await page.waitForURL('**/muxaase#df-service-staging-gonggong-mongo');
+    await page.waitForURL('**/apps#df-service-staging-gonggong-mongo');
     await page.waitForSelector('#df-service-staging-gonggong-mongo.df-search-target');
     checks.push('Lazy loading, partial results, cached index, all-word matching, ranking, duplicates, scrollable results and keyboard selection');
 
-    for (const [slug, id] of [['muxaase', 'df-service-staging-gonggong-mongo'], ['services', 'df-media-stremio']]) {
+    for (const [slug, id] of [['apps', 'df-service-staging-gonggong-mongo'], ['platforms', 'df-media-stremio']]) {
       await visit(slug, `#${id}`);
       await page.waitForSelector(`#${id}.df-search-target`);
       assert(await page.locator(`#${id}`).evaluate((el) => {
@@ -108,7 +108,7 @@ const origin = process.env.SEARCH_TEST_ORIGIN || 'http://127.0.0.1:8003';
       await query.press('ArrowDown');
       const selected = await query.getAttribute('aria-activedescendant');
       const count = await options.count();
-      const ms = slug === 'muxaase' ? 60_000 : 300_000;
+      const ms = slug === 'apps' ? 60_000 : 300_000;
       await page.evaluate(async (ms) => {
         window.dfTestOffset += ms + 1000;
         await window.dfTestTimers.find((timer) => timer.ms === ms).fn();
@@ -120,64 +120,70 @@ const origin = process.env.SEARCH_TEST_ORIGIN || 'http://127.0.0.1:8003';
       assert.deepEqual(await page.locator('[data-df-search]').evaluateAll((els) => els.map((el) => el.id)), ids);
       checks.push(`${slug}: deep link, unique anchors and monitoring refresh preserves input, selection, results and highlight`);
     }
-    await visit('muxaase');
+    await visit('apps');
     assert.equal(await page.locator('.df-status-link').count(), 0);
     assert.equal(await page.locator('.df-row-body p:nth-child(2) a').count(), 0);
     assert.equal(await page.locator('.df-tooltip a').getAttribute('href'), '/gatus/');
     for (const env of ['live', 'staging']) {
       assert.equal(await page.locator(`#df-service-${env}-muxaase .df-row-links a:last-child`).getAttribute('href'), `/gatus/endpoints/${env}_muxaase`);
     }
-    // Live, Staging and Others are tabs below the Open Gatus toolbar.
-    assert.deepEqual(await page.locator('.widget-group-title').allTextContents(), ['Live', 'Staging', 'Others']);
+    // Live, Staging and Dev are tabs below the Open Gatus toolbar.
+    assert.deepEqual(await page.locator('.widget-group-title').allTextContents(), ['Live', 'Staging', 'Dev']);
+    // The backend app with its dependencies is headed by its own name; the rest are Standalone.
+    assert.deepEqual(await page.locator('.widget-group-content').first().locator('h3').allTextContents(), ['Websites', 'spreadaot.api', 'Standalone']);
     assert.equal(await page.locator('.df-environment').count(), 3);
     assert(await page.locator('.df-monitor-toolbar').evaluate((el) => !el.closest('[role=tabpanel]')), 'Toolbar stays outside the tabs');
-    assert(await page.locator('[id^="df-service-others-dragonfly-mirrors_"]').count() >= 1, 'Mirror checks appear under Others');
+    assert.equal(await page.locator('[id^="df-service-others-dragonfly-mirrors_"]').count(), 0, 'No Dragonfly mirrors under Dev');
     assert.equal(await page.locator('.widget-group-title-current').textContent(), 'Live');
-    await search('others mirrors render');
-    assert((await options.count()) >= 1);
-    assert.match(await options.first().innerText(), /Muxaase · Others · Dragonfly mirrors/);
-    await options.first().click();
-    await page.waitForSelector('.df-search-target');
-    assert.equal(await page.locator('.widget-group-title-current').textContent(), 'Others', 'Search opens the Others tab');
-    assert(await page.locator('.df-search-target').isVisible());
-    const othersID = await page.locator('.df-search-target').getAttribute('id');
-    await page.evaluate(async () => {
-      window.dfTestOffset += 61_000;
-      await window.dfTestTimers.find((timer) => timer.ms === 60_000).fn();
-    });
-    assert.equal(await page.locator('.widget-group-title-current').textContent(), 'Others', 'Refresh keeps the selected tab');
-    assert.equal(await page.locator('.df-environment').count(), 3);
-    assert(await page.locator(`#${othersID}`).isVisible());
-    await search('third parties stremio media');
+    const devNames = await page.locator('[id^="df-service-others-"]').evaluateAll((els) => els.map((el) => el.dataset.name));
+    assert.deepEqual(devNames, [...devNames].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())), 'Dev rows are A to Z');
+    if (devNames.length) {
+      await search(`dev ${devNames[0]}`);
+      assert((await options.count()) >= 1);
+      assert.match(await options.first().innerText(), /Apps · Dev · /);
+      await options.first().click();
+      await page.waitForSelector('.df-search-target');
+      assert.equal(await page.locator('.widget-group-title-current').textContent(), 'Dev', 'Search opens the Dev tab');
+      assert(await page.locator('.df-search-target').isVisible());
+      const devID = await page.locator('.df-search-target').getAttribute('id');
+      await page.evaluate(async () => {
+        window.dfTestOffset += 61_000;
+        await window.dfTestTimers.find((timer) => timer.ms === 60_000).fn();
+      });
+      assert.equal(await page.locator('.widget-group-title-current').textContent(), 'Dev', 'Refresh keeps the selected tab');
+      assert.equal(await page.locator('.df-environment').count(), 3);
+      assert(await page.locator(`#${devID}`).isVisible());
+    }
+    await search('platforms stremio media');
     assert((await options.count()) >= 1);
     assert.equal(await options.first().locator('strong').innerText(), 'Stremio', 'Title ranks ahead of descriptions');
     await options.first().click();
-    await page.waitForURL('**/services#df-media-stremio');
+    await page.waitForURL('**/platforms#df-media-stremio');
     await page.waitForSelector('#df-media-stremio.df-search-target');
-    checks.push('Media click navigation, plain status indicators, environment-specific Status actions, Live/Staging/Others tabs, search into Others and tab-preserving refresh');
+    checks.push('Media click navigation, plain status indicators, environment-specific Status actions, Live/Staging/Dev tabs, backend headings, A-to-Z Dev rows, search into Dev and tab-preserving refresh');
 
     const partialServices = await page.evaluate((html) => {
       const doc = new DOMParser().parseFromString(html, 'text/html');
       doc.querySelector('.df-provider-section').remove();
       return doc.body.innerHTML;
-    }, content.services);
+    }, content.platforms);
     for (const failure of ['http', 'network', 'login', 'partial']) {
       await visit('home');
       let failed = true;
-      await page.route('**/api/pages/services/content/', async (route) => {
-        if (!failed) return route.fulfill({ status: 200, contentType: 'text/html', body: content.services });
+      await page.route('**/api/pages/platforms/content/', async (route) => {
+        if (!failed) return route.fulfill({ status: 200, contentType: 'text/html', body: content.platforms });
         if (failure === 'network') return route.abort('failed');
         const body = failure === 'login' ? '<form>Sign in</form>' : failure === 'partial' ? partialServices : 'Unavailable';
         await route.fulfill({ status: failure === 'http' ? 503 : 200, contentType: 'text/html', body });
       });
       await search('mongo');
       assert((await options.count()) >= 4, 'Successful page cards survive the other page failure');
-      assert((await searchStatus.innerText()).includes('Unavailable: Third Parties'));
+      assert((await searchStatus.innerText()).includes('Unavailable: Platforms'));
       failed = false;
       await page.locator('.df-search-retry').click();
-      await page.waitForFunction(() => !document.querySelector('#df-service-search-status').textContent.includes('Third Parties') && document.querySelector('#df-service-results').getAttribute('aria-busy') === 'false');
+      await page.waitForFunction(() => !document.querySelector('#df-service-search-status').textContent.includes('Platforms') && document.querySelector('#df-service-results').getAttribute('aria-busy') === 'false');
       assert.equal(await options.count(), 5);
-      await page.unroute('**/api/pages/services/content/');
+      await page.unroute('**/api/pages/platforms/content/');
     }
     assert.deepEqual(errors, []);
     checks.push('HTTP/network/login/partial-page failures identify the unavailable page, retain results and recover on retry; no browser script errors');

@@ -66,13 +66,23 @@ func TestStatusBoard(t *testing.T) {
 			t.Errorf("%s: got %s/%q, want %s/%q", s.Name, s.State, s.Description, w[0], w[1])
 		}
 	}
-	sp := body.Services[0]
+	byName := map[string]serviceStatus{}
+	var labels []string
+	for _, s := range body.Services {
+		byName[s.Name] = s
+		labels = append(labels, s.Label)
+	}
+	// Platforms lists providers A to Z within their category, whatever STATUS_BOARD's order.
+	if strings.Join(labels, ",") != "Broken,Empty,Hund,Plain,Slack,Status Page Co" {
+		t.Errorf("order: %v", labels)
+	}
+	sp := byName["SP"]
 	if sp.Label != "Status Page Co" || sp.SignIn != "https://sp.example/login" ||
 		sp.IconURL != "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/sp.svg" {
 		t.Errorf("SP row fields wrong: %+v", sp)
 	}
-	if body.Services[1].Label != "Hund" {
-		t.Errorf("default label: got %q", body.Services[1].Label)
+	if byName["HUND"].Label != "Hund" {
+		t.Errorf("default label: got %q", byName["HUND"].Label)
 	}
 }
 

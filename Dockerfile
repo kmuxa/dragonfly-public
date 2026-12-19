@@ -66,6 +66,19 @@ COPY --from=bridge /out/bridge ./bridge
 COPY entrypoint.sh ./
 COPY config/ ./config/
 COPY assets/ ./assets/
+# The version you can always check: VERSION from the repository, and the git
+# commit it was built from (install.sh passes REVISION; Render supplies
+# RENDER_GIT_COMMIT). Shown in the footer, by ./install.sh --status, and by
+# docker inspect. Last, so a new commit rebuilds only this layer.
+COPY VERSION ./VERSION
+ARG REVISION=""
+ARG RENDER_GIT_COMMIT=""
+RUN rev="${REVISION:-$RENDER_GIT_COMMIT}"; rev=$(printf '%.7s' "${rev:-unknown}"); \
+    version=$(tr -d ' \n' < VERSION); \
+    printf '%s (%s)\n' "$version" "$rev" > /app/version \
+ && printf '{"version":"%s","revision":"%s","built":"%s"}\n' "$version" "$rev" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > /app/version.json
+LABEL org.opencontainers.image.title=Dragonfly \
+      org.opencontainers.image.revision=$REVISION
 
 ENV PORT=8000 TZ=Africa/Accra
 EXPOSE 8000

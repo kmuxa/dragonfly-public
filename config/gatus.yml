@@ -1,5 +1,5 @@
 # Gatus — uptime checks (ported from sigina). Runs inside the Dragonfly container on
-# 127.0.0.1:8082; the bridge combines its results on Muxaase. Slack and Telegram alerts are optional.
+# 127.0.0.1:8082; the bridge combines its results on Apps. Slack and Telegram alerts are optional.
 # Docs: https://github.com/TwiN/gatus#configuration
 
 alerting:
@@ -21,16 +21,7 @@ alerting:
       failure-threshold: 3
       success-threshold: 2
 
-x-reachable: &reachable
-  interval: 5m
-  conditions:
-    - "[STATUS] == 200"
-    - "[RESPONSE_TIME] < 3000"
-
-endpoints:
-  # Muxaase-owned Live/Staging endpoints come from monitoring.json at startup;
-  # this server's containers and services from discovery (server.yml, rewritten on change).
-  # ── Dragonfly mirrors ──────────────────────────────────────────
-  - { name: Render, group: Dragonfly mirrors, url: "${DF_RENDER_URL}/ping", <<: *reachable }
-  - { name: Modal,  group: Dragonfly mirrors, url: "${DF_MODAL_URL}/ping",  <<: *reachable }
-  - { name: Koyeb,  group: Dragonfly mirrors, url: "${DF_KOYEB_URL}/ping",  <<: *reachable }
+# Muxaase-owned Live/Staging endpoints come from monitoring.json at startup;
+# this server's containers and services from discovery (server.yml, rewritten on change).
+# Render, Modal and Koyeb have their own status pages, shown on Platforms.
+endpoints: []

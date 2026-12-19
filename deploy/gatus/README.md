@@ -6,7 +6,7 @@ It discovers every container and service there and sends Telegram alerts.
 This recipe is ready for a selected Linux host; no cloud resources are provisioned and
 Dragonfly continues using its embedded Gatus. It uses the pinned upstream v5.37.0 UI at `/`,
 the same `bridge -gatus-config` generator and inventory as Dragonfly, and persistent SQLite.
-Only Muxaase-owned Live/Staging deployments and Dragonfly mirrors are checked. Gatus publishes its own port at `127.0.0.1:8882`; no provider bridge is needed. The existing Sigina UI remains separate at http://localhost:8881.
+Only Muxaase-owned Live/Staging deployments are checked. Gatus publishes its own port at `127.0.0.1:8882`; no provider bridge is needed. The existing Sigina UI remains separate at http://localhost:8881.
 
 From this directory, with Docker Compose v2.30+ (raw secret env-file support):
 

@@ -21,7 +21,7 @@ import (
 )
 
 // Server discovery: everything that runs on the server Dragonfly runs on,
-// for Muxaase › Others. Three sources become one row per service:
+// for Apps › Dev. Three sources become one row per service:
 //
 //   - Docker: every container the socket proxy lists (needs DOCKER_PROXY_URL);
 //   - service manifests: *.json files that installers drop into SERVICES_DIR;
@@ -32,7 +32,6 @@ import (
 // only when its content changes.
 const (
 	serverFile     = "server.yml"
-	mirrorGroup    = "Dragonfly mirrors"
 	manifestSchema = 1
 	// The host timer writes facts every minute; older ones mean it stopped.
 	factsMaxAge = 3 * time.Minute
@@ -40,7 +39,7 @@ const (
 	containersMaxAge = 3 * time.Minute
 
 	alertLabel  = "svc.alert"  // true/false: alert when it is down (default: by restart policy)
-	groupLabel  = "svc.group"  // the heading it appears under in Others
+	groupLabel  = "svc.group"  // the heading it appears under in Dev
 	healthLabel = "svc.health" // an http(s) URL to check instead of the container state
 )
 
@@ -62,7 +61,7 @@ type serviceManifest struct {
 	Container   string `json:"container"` // optional container name or Compose service it runs as
 	Network     string `json:"network"`   // Docker network its healthUrl resolves on (read by install.sh)
 	Icon        string `json:"icon"`      // si:/di:/sh:/mdi: name or URL; default di:<id>
-	Role        string `json:"role"`      // "metrics" or "logs": its url is the Metrics or Logs link of Top consumers
+	Role        string `json:"role"`      // "metrics" or "logs": its url is the Metrics or Logs link of Dev rows
 	Alert       *bool  `json:"alert"`     // alert when it is down; default: yes for units and health checks
 }
 
@@ -160,7 +159,7 @@ func readFacts(path string) *hostFacts {
 	return &f
 }
 
-// serverService is one row of Others and its Gatus check.
+// serverService is one row of Dev and its Gatus check.
 type serverService struct {
 	ID, Label, Group, Description, URL, Icon string
 
@@ -410,7 +409,7 @@ func writeServerChecks(path string, rows []serverService) (bool, error) {
 	return true, nil
 }
 
-// ── Current state, shared with the page, probes and Top consumers ───
+// ── Current state, shared with the page, probes and container control ───
 
 type serverSnapshot struct {
 	Services     []serverService
@@ -519,12 +518,14 @@ func (w *serverWatcher) sync(ctx context.Context) {
 			log.Print(p)
 		}
 	}
+	facts := readFacts(w.facts)
+	reconcileNative(facts)
 	rows := buildServer(w.containers, manifests, stoppedChecks(), internetCheck())
 	byName := map[string]discoveredContainer{}
 	for _, c := range w.containers {
 		byName[c.name()] = c
 	}
-	setServer(&serverSnapshot{Services: rows, Manifests: manifests, Facts: readFacts(w.facts), Containers: byName, ContainersAt: w.containersAt})
+	setServer(&serverSnapshot{Services: rows, Manifests: manifests, Facts: facts, Containers: byName, ContainersAt: w.containersAt})
 	w.write(rows)
 }
 
@@ -653,13 +654,13 @@ func containsFold(list []string, v string) bool {
 	return false
 }
 
-// ── Others tab ──────────────────────────────────────────────────────
+// ── Dev tab ────────────────────────────────────────────────────────
 
 // loadOthers lists every Gatus check that is neither Live nor Staging: the
-// server's services (including those without a check), the Dragonfly mirrors
-// and any extra checks the user added, grouped by their Gatus group.
+// server's services (including those without a check) and any extra checks
+// the user added, grouped by their Gatus group, A to Z within each.
 func loadOthers(gatus []gatusStatus, snap *serverSnapshot) deploymentEnvironment {
-	env := deploymentEnvironment{ID: "others", Label: "Others", Services: []deploymentStatus{}, Groups: []deploymentGroup{}}
+	env := deploymentEnvironment{ID: "others", Label: "Dev", Services: []deploymentStatus{}, Groups: []deploymentGroup{}}
 	owned := map[string]bool{}
 	for _, e := range monitoring.Environments {
 		for _, d := range e.Deployments {
@@ -704,6 +705,7 @@ func loadOthers(gatus []gatusStatus, snap *serverSnapshot) deploymentEnvironment
 			r := row(svc.Group, svc.ID, svc.Label, svc.Description, svc.URL, svc.Icon, svc.checkLabel())
 			// Not every service has a dashboard icon; fall back to a generic one.
 			r.IconFallback = iconURL("mdi:application-outline")
+			r.container, r.serviceID, r.unit = svc.Container, svc.ID, svc.Unit
 			env.Services = append(env.Services, r)
 		}
 	}
@@ -711,15 +713,15 @@ func loadOthers(gatus []gatusStatus, snap *serverSnapshot) deploymentEnvironment
 		if owned[endpoint.Group] || used[endpoint.Group+"\x00"+endpoint.Name] {
 			continue
 		}
-		open, icon, description, check := "", "mdi:check-network-outline", "Extra Gatus check", "Gatus"
-		if endpoint.Group == mirrorGroup {
-			open = safeURL(os.Getenv("DF_" + strings.ToUpper(endpoint.Name) + "_URL"))
-			icon, description, check = "mdi:mirror", "Dragonfly mirror /ping", "HTTP"
-		} else if serverGroups[endpoint.Group] {
+		description := "Extra Gatus check"
+		if serverGroups[endpoint.Group] {
 			description = "No longer found on this server"
 		}
-		env.Services = append(env.Services, row(endpoint.Group, endpoint.Name, endpoint.Name, description, open, icon, check))
+		env.Services = append(env.Services, row(endpoint.Group, endpoint.Name, endpoint.Name, description, "", "mdi:check-network-outline", "Gatus"))
 	}
+	sort.SliceStable(env.Services, func(i, j int) bool {
+		return strings.ToLower(env.Services[i].Label) < strings.ToLower(env.Services[j].Label)
+	})
 	seen := map[string]bool{}
 	labels := []string{}
 	for _, s := range env.Services {
@@ -735,16 +737,14 @@ func loadOthers(gatus []gatusStatus, snap *serverSnapshot) deploymentEnvironment
 			return 0
 		case serverGroups[label]:
 			return 1
-		case label == mirrorGroup:
-			return 2
 		}
-		return 3
+		return 2
 	}
 	sort.SliceStable(labels, func(i, j int) bool {
 		if rank(labels[i]) != rank(labels[j]) {
 			return rank(labels[i]) < rank(labels[j])
 		}
-		return rank(labels[i]) != 0 && rank(labels[i]) != 2 && labels[i] < labels[j]
+		return rank(labels[i]) != 0 && labels[i] < labels[j]
 	})
 	for _, label := range labels {
 		env.Groups = append(env.Groups, deploymentGroup{Label: label})

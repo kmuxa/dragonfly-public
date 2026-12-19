@@ -104,7 +104,7 @@ func newGateway(glance, gatus *url.URL, ctl *containerControl) http.Handler {
 				http.Error(w, "Unknown container or action", http.StatusBadRequest)
 				return
 			case errors.Is(err, errNotControllable):
-				http.Error(w, "That container can't be controlled from the dashboard", http.StatusForbidden)
+				http.Error(w, "That can't be controlled from the dashboard", http.StatusForbidden)
 				return
 			case errors.Is(err, errNoContainer):
 				http.Error(w, "No such container", http.StatusNotFound)
@@ -125,6 +125,18 @@ func newGateway(glance, gatus *url.URL, ctl *containerControl) http.Handler {
 			log.Print("container control: ", err)
 		} else if err == nil {
 			log.Printf("container control: %s %s", action, name)
+		}
+		return message, err
+	}))
+	// Native services: the host helper acts on the manifest's unit (native.go).
+	mux.HandleFunc("POST /api/services/{id}/{action}", controlRoute(func(ctx context.Context, r *http.Request) (string, error) {
+		id, action := r.PathValue("id"), r.PathValue("action")
+		message, err := ctl.actNative(ctx, id, action)
+		if err != nil && !errors.Is(err, errInvalidAction) && !errors.Is(err, errNotControllable) {
+			err = fmt.Errorf("couldn't %s %s: %v", action, id, err)
+			log.Print("service control: ", err)
+		} else if err == nil {
+			log.Printf("service control: %s %s", action, id)
 		}
 		return message, err
 	}))

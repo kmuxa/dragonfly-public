@@ -20,15 +20,17 @@ branding:
   favicon-url: /assets/logo.svg
   app-icon-url: /assets/app-icon.png
   app-background-color: "#0d1422"
-  hide-footer: true
+  # The running version, so you can always tell which one you're on.
+  custom-footer: |
+    <p class="size-h6 color-subdue" title="Dragonfly version (git commit)">Dragonfly ${DRAGONFLY_VERSION}</p>
 
 document:
   # Page metadata and versioned dashboard enhancements.
   head: |
     <script>document.documentElement.dataset.page = location.pathname.split('/').filter(Boolean)[0] || 'home'</script>
     <script src="/assets/home-refresh.js?v=20261009-2" defer></script>
-    <script src="/assets/monitoring.js?v=20261218-1" defer></script>
-    <script src="/assets/service-search.js?v=20261218-1" defer></script>
+    <script src="/assets/monitoring.js?v=20261219-1" defer></script>
+    <script src="/assets/service-search.js?v=20261219-1" defer></script>
 
 theme:
   # Default and named Sigina share the observed dark Slate appearance.
@@ -38,7 +40,7 @@ theme:
   negative-color: 4 70 66
   contrast-multiplier: 1.2
   text-saturation-multiplier: 1
-  custom-css-file: /assets/dragonfly.css?v=20261219-1
+  custom-css-file: /assets/dragonfly.css?v=20261219-2
   presets:
     sigina:
       background-color: 215 28 17
@@ -65,5 +67,5 @@ theme:
 
 pages:
   - $include: pages/home.yml
-  - $include: pages/muxaase.yml
-  - $include: pages/services.yml
+  - $include: pages/apps.yml
+  - $include: pages/platforms.yml

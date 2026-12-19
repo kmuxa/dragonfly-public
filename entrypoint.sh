@@ -13,6 +13,11 @@ for v in OAUTH2_PROXY_CLIENT_ID OAUTH2_PROXY_CLIENT_SECRET OAUTH2_PROXY_COOKIE_S
   eval "[ -n \"\${$v:-}\" ]" || die "$v is not set (see .env.example)"
 done
 
+# Which Dragonfly this is: VERSION and the git commit it was built from.
+DRAGONFLY_VERSION=$(cat "$BIN_DIR/version" 2>/dev/null || echo unknown)
+export DRAGONFLY_VERSION
+echo "entrypoint: Dragonfly $DRAGONFLY_VERSION"
+
 # 1. Public defaults (sign-in URLs, status pages, symbols…). Host env / .env always wins.
 while IFS='=' read -r k v; do
   case "$k" in ''|'#'*) continue ;; esac

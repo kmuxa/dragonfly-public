@@ -2,8 +2,8 @@
 (() => {
   const pages = new Map([
     ["home", { label: "Home", selector: ".widget" }],
-    ["muxaase", { label: "Muxaase", selector: ".df-environment", count: 3 }],
-    ["services", { label: "Third Parties", selector: ".df-provider-section", count: 2 }],
+    ["apps", { label: "Apps", selector: ".df-environment", count: 3 }],
+    ["platforms", { label: "Platforms", selector: ".df-provider-section", count: 1 }],
   ]);
   const currentPage = location.pathname.split("/").filter(Boolean)[0] || "home";
   let input, panel, list, status, retry;
@@ -60,7 +60,7 @@
         const key = card.dataset.dfKey || link?.getAttribute("href") || (card.matches(".df-event") ? clean(card.textContent) : title);
         const number = duplicates.get(key) || 0;
         duplicates.set(key, number + 1);
-        card.id = kind === "bookmarks" && slug === "services"
+        card.id = kind === "bookmarks" && slug === "platforms"
           ? `df-media-${encodeURIComponent(title.toLowerCase())}`
           : `df-content-${slug}-${hash(identity + ":" + occurrence + ":" + key)}-${number}`;
         card.dataset.dfGenerated = "content";

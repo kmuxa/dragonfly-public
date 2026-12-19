@@ -29,7 +29,7 @@ const origin = process.env.SEARCH_TEST_ORIGIN || 'http://127.0.0.1:8003';
     page.on('pageerror', (error) => errors.push(error.message));
     // Reuse rendered monitoring snapshots during the layout matrix rather than
     // refetching external provider status for every viewport/theme combination.
-    for (const slug of ['muxaase', 'services']) {
+    for (const slug of ['apps', 'platforms']) {
       let response = await context.request.get(`${origin}/api/pages/${slug}/content/`);
       if (response.status() !== 200) response = await context.request.get(`${origin}/api/pages/${slug}/content/`);
       assert.equal(response.status(), 200);
@@ -71,7 +71,7 @@ const origin = process.env.SEARCH_TEST_ORIGIN || 'http://127.0.0.1:8003';
     assert.equal(await page.locator('.widget-group-title-current').first().textContent(), 'Code');
     assert(await page.locator('.df-search-target').evaluate((node) => node.closest('.collapsible-container').classList.contains('container-expanded')));
     assert(await page.locator('.df-search-target').isVisible(), 'Inactive tab and collapsed article revealed');
-    await visit('services');
+    await visit('platforms');
     await search('needle compiler');
     await query.press('ArrowDown');
     await query.press('Enter');
@@ -126,7 +126,7 @@ const origin = process.env.SEARCH_TEST_ORIGIN || 'http://127.0.0.1:8003';
     let combinations = 0;
     for (const theme of themes) {
       assert.equal((await context.request.post(`${origin}/api/set-theme/${theme}`)).status(), 200);
-      for (const slug of ['home', 'muxaase', 'services']) {
+      for (const slug of ['home', 'apps', 'platforms']) {
         for (const width of [390, 1280]) {
           // Release page history/renderers between large photo layouts.
           await page.close();

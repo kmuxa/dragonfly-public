@@ -84,6 +84,7 @@ func main() {
 		http.HandleFunc("/todo", handleTodo)
 		http.HandleFunc("/markets/gse", handleGSE)
 		http.HandleFunc("GET /containers", handleContainers)
+		http.HandleFunc("GET /dev", handleDev)
 		if control != nil {
 			log.Printf("container control: on, through the Docker socket proxy")
 			go control.watch(time.Minute)
@@ -91,7 +92,7 @@ func main() {
 		// Warm and refresh Home snapshots without delaying listener startup.
 		startHomeSnapshots()
 		if serverEnabled() {
-			// Without a Gatus config directory, only the page's Others rows are kept.
+			// Without a Gatus config directory, only the page's Dev rows are kept.
 			output := ""
 			if dir := os.Getenv("GATUS_CONFIG_PATH"); dir != "" {
 				if info, err := os.Stat(dir); err == nil && info.IsDir() {

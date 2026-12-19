@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -80,6 +81,18 @@ func statusSnapshot() []serviceStatus {
 func measurementFresh(at *time.Time, ttl time.Duration) bool {
 	return at != nil && !at.IsZero() && time.Since(*at) < ttl && time.Until(*at) < time.Minute
 }
+
+// sortProviders orders Platforms: categories A to Z, and providers A to Z
+// within each, ignoring case.
+func sortProviders(list []serviceStatus) {
+	sort.SliceStable(list, func(i, j int) bool {
+		a, b := strings.ToLower(list[i].Category), strings.ToLower(list[j].Category)
+		if a != b {
+			return a < b
+		}
+		return strings.ToLower(list[i].Label) < strings.ToLower(list[j].Label)
+	})
+}
 func handleStatus(w http.ResponseWriter, _ *http.Request) {
 	statusMu.Lock()
 	defer statusMu.Unlock()
@@ -96,6 +109,7 @@ func handleStatus(w http.ResponseWriter, _ *http.Request) {
 			}
 		}
 	}
+	sortProviders(selected)
 	writeJSON(w, http.StatusOK, map[string]any{"services": selected, "cachedAt": statusAt, "cacheSeconds": 300})
 }
 func handleProviderStatus(w http.ResponseWriter, r *http.Request) {

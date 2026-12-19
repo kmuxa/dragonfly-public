@@ -1,5 +1,5 @@
-- name: Third Parties
-  slug: services
+- name: Platforms
+  slug: platforms
   width: wide
   head-widgets:
     - $include: ../widgets/service-search.yml
@@ -11,12 +11,13 @@
           hide-header: true
           source: <p class="df-refresh-status size-h6 color-negative" role="status"></p>
 
+        # Every provider, by category; the bridge sorts both A to Z.
         - type: custom-api
-          title: Dev
+          title: Platforms
+          hide-header: true
           cache: 5m
           url: http://127.0.0.1:7801/status
-          options: { section: dev }
-          template: &providers-template |
+          template: |
             {{ define "df-service-row" }}
             <div class="df-row">
               <img class="df-row-icon {{ if findMatch "simple-icons|@mdi" (.String "iconUrl") }}df-row-icon-flat{{ end }}" src="{{ .String "iconUrl" }}" alt="" loading="lazy">
@@ -43,38 +44,28 @@
             {{ else }}
             <div class="df-provider-section">
             <p class="size-h6 color-subdue margin-bottom-10">Provider reports and labelled HTTP reachability checks · cached for five minutes. Latency measures the check request.</p>
-            {{ $section := .Options.StringOr "section" "dev" }}
             <div class="df-monitor-columns">
-            {{ range $category := .JSON.Array "services" | unique "category" }}
-            {{ $dev := or (eq ($category.String "category") "Hosting & Compute") (eq ($category.String "category") "Databases") }}
-            {{ if or (and (eq $section "dev") $dev) (and (eq $section "general") (not $dev)) }}
-              <section class="{{ if or (eq ($category.String "category") "Hosting & Compute") (eq ($category.String "category") "Databases") }}df-provider-wide{{ end }}">
-                <h3 class="size-h4 color-highlight margin-bottom-10">{{ $category.String "category" }}</h3>
-                <ul class="list list-gap-14 list-with-separator {{ if or (eq ($category.String "category") "Hosting & Compute") (eq ($category.String "category") "Databases") }}df-service-grid{{ end }}">
-                {{ range $.JSON.Array "services" }}{{ if eq (.String "category") ($category.String "category") }}
-                  <li id="df-provider-{{ .String "name" }}" data-df-search data-name="{{ .String "label" }}" data-context="Third Parties · {{ $section }} · {{ .String "category" }}">{{ template "df-service-row" . }}</li>
+            {{ range $category := .JSON.Array "services" | unique "category" }}{{ $name := $category.String "category" }}{{ $wide := or (eq $name "Hosting & Compute") (eq $name "Databases") }}
+              <section class="{{ if $wide }}df-provider-wide{{ end }}">
+                <h3 class="size-h4 color-highlight margin-bottom-10">{{ $name }}</h3>
+                <ul class="list list-gap-14 list-with-separator {{ if $wide }}df-service-grid{{ end }}">
+                {{ range $.JSON.Array "services" }}{{ if eq (.String "category") $name }}
+                  <li id="df-provider-{{ .String "name" }}" data-df-search data-name="{{ .String "label" }}" data-context="Platforms · {{ .String "category" }}">{{ template "df-service-row" . }}</li>
                 {{ end }}{{ end }}
                 </ul>
               </section>
-            {{ end }}{{ end }}
+            {{ end }}
             </div>
             {{ if eq (len (.JSON.Array "services")) 0 }}<p class="color-subdue">No providers configured.</p>{{ end }}
             </div>
             {{ end }}
 
-        - type: custom-api
-          title: General
-          cache: 5m
-          url: http://127.0.0.1:7801/status
-          options: { section: general }
-          template: *providers-template
-
         - type: bookmarks
           title: Media
           groups:
             - links:
-                - { title: Stremio, url: "${SVC_STREMIO_URL}", icon: "si:stremio", description: "Phone app · web" }
                 - { title: AIOStreams, url: "${SVC_AIOSTREAMS_URL}", icon: "mdi:layers-triple", description: "Stremio sources" }
+                - { title: Audiomack, url: "${SVC_AUDIOMACK_URL}", icon: "si:audiomack" }
                 - { title: Jellyfin, url: "${SVC_JELLYFIN_URL}", icon: "di:jellyfin", description: "needs a server" }
                 - { title: Navidrome, url: "${SVC_NAVIDROME_URL}", icon: "di:navidrome", description: "needs a server" }
-                - { title: Audiomack, url: "${SVC_AUDIOMACK_URL}", icon: "si:audiomack" }
+                - { title: Stremio, url: "${SVC_STREMIO_URL}", icon: "si:stremio", description: "Phone app · web" }

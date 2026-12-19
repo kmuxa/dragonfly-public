@@ -1,7 +1,7 @@
 # The whole Dragonfly dashboard on a server of your own. It lists every
 # container through its own socket proxy, reads the service manifests that
 # installers drop into SERVICES_DIR, and reads the host facts that
-# dragonfly-facts.timer writes, so Muxaase › Others shows everything that runs
+# dragonfly-facts.timer writes, so Apps › Dev shows everything that runs
 # here. It joins MONITOR_NETWORK so Gatus can reach health URLs by container
 # name. Dragonfly itself never mounts the Docker socket. Set up and run by
 # ../../install.sh, which writes this folder's .env (paths, network, port,
@@ -12,6 +12,9 @@ services:
   dragonfly:
     build:
       context: ../..
+      args:
+        # The git commit, set by install.sh; shown with VERSION in the footer.
+        REVISION: ${DRAGONFLY_REVISION:-}
     image: dragonfly:server
     env_file:
       - path: ../../.env
@@ -26,11 +29,19 @@ services:
       DOCKER_PROXY_URL: ${DOCKER_PROXY_URL-http://socket-proxy:2375}
       # Which containers were stopped from the dashboard, kept across restarts.
       CONTROL_STATE_FILE: /app/state/stopped.json
+      # Start/Stop/Restart of native services: requests go to /control, which
+      # dragonfly-control.path on the host acts on; answers come back in /facts.
+      CONTROL_DIR: /control
+      CONTROL_RESULTS: /facts/control.json
+    # Your group, so Dragonfly can write requests into FACTS_DIR/requests (mode 2770).
+    group_add:
+      - "${CONTROL_GID:-65534}" # nogroup until install.sh sets it
     volumes:
       # Folders, not files: an installer may replace a file, and a single-file
       # bind mount would keep showing the old copy.
       - ${SERVICES_DIR:-${HOME}/.config/services.d}:/services.d:ro
       - ${FACTS_DIR:-${HOME}/.local/state/dragonfly}:/facts:ro
+      - ${FACTS_DIR:-${HOME}/.local/state/dragonfly}/requests:/control
       # Your own Gatus checks (*.yml), copied in at startup; never overwritten.
       - ./custom:/app/config/gatus.d:ro
       - state:/app/state

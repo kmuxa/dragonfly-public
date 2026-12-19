@@ -226,15 +226,15 @@ func TestContainerSnapshotFiltersAndSorts(t *testing.T) {
 	for _, c := range resp.Containers {
 		names = append(names, c.Name)
 	}
-	if strings.Join(names, ",") != "jellyfin,immich,imgproxy-imgproxy-1,dns,diun" {
-		t.Fatalf("every running container by RAM, then labelled stopped ones: %v", names)
+	if strings.Join(names, ",") != "diun,dns,imgproxy-imgproxy-1,immich,jellyfin" {
+		t.Fatalf("every running container and labelled stopped ones, A to Z: %v", names)
 	}
 	for _, c := range resp.Containers {
 		if c.Protected != (c.Name == "dns") {
 			t.Fatalf("only AdGuard is protected: %+v", c)
 		}
 	}
-	jelly, immich, diun := resp.Containers[0], resp.Containers[1], resp.Containers[4]
+	diun, immich, jelly := resp.Containers[0], resp.Containers[3], resp.Containers[4]
 	if !immich.Measured || immich.MemUsed != 100<<20 || immich.MemLimit != 512<<20 || immich.MemBar != 20 || immich.MemText != "100 MiB of 512 MiB" {
 		t.Fatalf("memory less page cache, against the limit: %+v", immich)
 	}
@@ -364,7 +364,7 @@ func TestControlRoutesRefuseBeforeActing(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := *calls
-			w := post(gateway, tc.path, tc.origin, tc.cookie, testOrigin+"/muxaase")
+			w := post(gateway, tc.path, tc.origin, tc.cookie, testOrigin+"/apps")
 			if w.Code != tc.status {
 				t.Fatalf("status %d, want %d: %s", w.Code, tc.status, w.Body.String())
 			}
@@ -405,8 +405,8 @@ func TestControlStopStartAndServerChecks(t *testing.T) {
 		t.Fatalf("before: %s", got)
 	}
 
-	w := post(gateway, "/api/containers/jellyfin/stop", testOrigin, "session=valid", testOrigin+"/muxaase?tab=others#top")
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/muxaase" {
+	w := post(gateway, "/api/containers/jellyfin/stop", testOrigin, "session=valid", testOrigin+"/apps?tab=others#top")
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/apps" {
 		t.Fatalf("redirect back to the page: %d %q", w.Code, w.Header().Get("Location"))
 	}
 	if posts := docker.posts(); len(posts) != 1 || posts[0] != "POST "+dockerAPIVersion+"/containers/bbbbbbbbbbbb2222/stop" {
@@ -421,7 +421,7 @@ func TestControlStopStartAndServerChecks(t *testing.T) {
 	others := loadOthers(nil, &serverSnapshot{Services: rows()})
 	for _, s := range others.Services {
 		if s.Label == "jellyfin" && (s.MeasurementSource != "none" || !strings.Contains(s.Description, "Stopped from the dashboard")) {
-			t.Fatalf("Others row: %+v", s)
+			t.Fatalf("Dev row: %+v", s)
 		}
 	}
 	resp, err := ctl.snapshot(t.Context())
@@ -439,7 +439,7 @@ func TestControlStopStartAndServerChecks(t *testing.T) {
 
 	// A plain foreign referer still lands on the dashboard.
 	w = post(gateway, "/api/containers/jellyfin/start", testOrigin, "session=valid", "https://evil.example/phish")
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/muxaase" {
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/apps" {
 		t.Fatalf("start: %d %q", w.Code, w.Header().Get("Location"))
 	}
 	if len(ctl.state.read()) != 0 || checks() != "beszel,internet,jellyfin,media-check" {
@@ -462,7 +462,7 @@ func TestControlStopFailureKeepsChecks(t *testing.T) {
 	ctl, _ := newTestControl(t, server.URL)
 	glance, _ := glanceStub(t)
 	gateway := newGateway(glance, glance, ctl)
-	w := post(gateway, "/api/containers/immich/stop", testOrigin, "session=valid", testOrigin+"/muxaase")
+	w := post(gateway, "/api/containers/immich/stop", testOrigin, "session=valid", testOrigin+"/apps")
 	if w.Code != http.StatusSeeOther {
 		t.Fatal(w.Code)
 	}
@@ -521,8 +521,8 @@ func TestDiskPruneReportsReclaimedBytes(t *testing.T) {
 	glance, _ := glanceStub(t)
 	gateway := newGateway(glance, glance, ctl)
 	ctl.snapshot(t.Context()) // measure once
-	w := post(gateway, "/api/disk/prune", testOrigin, "session=valid", testOrigin+"/muxaase")
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/muxaase" {
+	w := post(gateway, "/api/disk/prune", testOrigin, "session=valid", testOrigin+"/apps")
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/apps" {
 		t.Fatal(w.Code, w.Header().Get("Location"))
 	}
 	posts := docker.posts()
@@ -545,14 +545,14 @@ func TestDiskPruneReportsReclaimedBytes(t *testing.T) {
 func TestReturnPath(t *testing.T) {
 	ctl := &containerControl{origin: originOf(testOrigin)}
 	for referer, want := range map[string]string{
-		testOrigin + "/muxaase":            "/muxaase",
-		testOrigin + "/services?x=1":       "/services",
+		testOrigin + "/apps":               "/apps",
+		testOrigin + "/platforms?x=1":      "/platforms",
 		testOrigin + "/":                   "/",
-		testOrigin + "//evil.example/x":    "/muxaase",
-		testOrigin + "/api/disk/prune":     "/muxaase",
-		"https://evil.example/muxaase":     "/muxaase",
-		"http://dash.example.ts.net:8882/": "/muxaase", // scheme matters
-		"":                                 "/muxaase",
+		testOrigin + "//evil.example/x":    "/apps",
+		testOrigin + "/api/disk/prune":     "/apps",
+		"https://evil.example/apps":        "/apps",
+		"http://dash.example.ts.net:8882/": "/apps", // scheme matters
+		"":                                 "/apps",
 	} {
 		if got := ctl.returnPath(referer); got != want {
 			t.Errorf("%q: %q, want %q", referer, got, want)

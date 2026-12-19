@@ -2,11 +2,11 @@
 // Refresh monitoring content, preserving navigation, theme and scroll position.
 (() => {
   const page = location.pathname.replace(/\/$/, "");
-  if (!["/muxaase", "/services"].includes(page)) return;
-  const interval = page === "/services" ? 300_000 : 60_000;
-  const selector = page === "/services" ? ".df-provider-section" : ".df-environment";
-  // Muxaase has Live, Staging and Others tabs; replacing only their interiors keeps the selected tab.
-  const expected = page === "/services" ? 2 : 3;
+  if (!["/apps", "/platforms"].includes(page)) return;
+  const interval = page === "/platforms" ? 300_000 : 60_000;
+  const selector = page === "/platforms" ? ".df-provider-section" : ".df-environment";
+  // Apps has Live, Staging and Dev tabs; replacing only their interiors keeps the selected tab.
+  const expected = page === "/platforms" ? 1 : 3;
   let lastRefresh = Date.now();
   let refreshing = false;
 

@@ -318,8 +318,8 @@ func TestGatusOwnedInventory(t *testing.T) {
 		}
 	}
 	base, _ := os.ReadFile("../config/gatus.yml")
-	if strings.Contains(string(base), "Providers") || strings.Contains(string(base), "SVC_") || strings.Contains(string(base), "7801") || strings.Count(string(base), "group: Dragonfly mirrors") != 3 {
-		t.Fatal("static Gatus checks must contain only the three owned mirrors")
+	if strings.Contains(string(base), "Providers") || strings.Contains(string(base), "SVC_") || strings.Contains(string(base), "7801") || strings.Contains(string(base), "Dragonfly mirrors") || !strings.Contains(string(base), "endpoints: []") {
+		t.Fatal("static Gatus config must add no checks of its own")
 	}
 }
 

@@ -22,12 +22,15 @@ type deploymentStatus struct {
 	Group        string          `json:"group,omitempty"`
 	IconFallback string          `json:"iconFallback,omitempty"` // shown if iconUrl fails to load
 	Dependencies []serviceStatus `json:"dependencies"`
+	// Dev rows only: what it runs as, so /dev can add its controls.
+	container, serviceID, unit string
+	Control                    *rowControl `json:"control,omitempty"`
 }
 type deploymentEnvironment struct {
 	ID       string             `json:"id"`
 	Label    string             `json:"label"`
 	Services []deploymentStatus `json:"services"`
-	Groups   []deploymentGroup  `json:"groups,omitempty"` // Others: section headings, in order
+	Groups   []deploymentGroup  `json:"groups,omitempty"` // Dev: section headings, in order
 }
 type deploymentGroup struct {
 	Label string `json:"label"`

@@ -1,0 +1,188 @@
+- name: Apps
+  slug: apps
+  width: wide
+  head-widgets:
+    - $include: ../widgets/service-search.yml
+
+  columns:
+    - size: full
+      widgets:
+        - type: html
+          title: Monitoring
+          source: |
+            <div class="df-monitor-toolbar"><div class="df-tooltip"><a class="df-action" href="/gatus/" aria-describedby="df-gatus-help">Open Gatus ↗</a><p class="df-tooltip-content size-h6" id="df-gatus-help" role="tooltip">Refresh every minute · deployment checks every two minutes. Last checked shows the measurement's age; Gatus identifies its source.</p></div></div>
+            <p class="df-refresh-status size-h6 color-negative" role="status"></p>
+
+        - type: group
+          widgets:
+            - type: custom-api
+              title: Live
+              cache: 1m
+              url: http://127.0.0.1:7801/deployments
+              options: { environment: live }
+              template: &deployments-template |
+                {{ define "df-service-row" }}
+                <div class="df-row">
+                  <img class="df-row-icon {{ if findMatch "simple-icons|@mdi" (.String "iconUrl") }}df-row-icon-flat{{ end }}" src="{{ .String "iconUrl" }}" alt="" loading="lazy"{{ if .String "iconFallback" }} onerror="this.onerror=null;this.classList.add('df-row-icon-flat');this.src='{{ .String "iconFallback" }}'"{{ end }}>
+                  <div class="df-row-body">
+                    <p class="color-highlight">{{ .String "label" }}</p>
+                    <p class="size-h6">
+                      {{ $state := .String "state" }}
+                      {{ if eq (.String "measurementSource") "none" }}⚪ No check{{ else }}
+                      {{ if eq $state "ok" }}🟢 OK{{ else if eq $state "minor" }}🟡 Degraded{{ else if or (eq $state "major") (eq $state "down") }}🔴 Error{{ else }}⚪ Unknown{{ end }}
+                      · {{ if .Bool "latencyAvailable" }}{{ .Int "latencyMs" }} ms{{ else }}—{{ end }}{{ end }}
+                    </p>
+                    {{ if eq (.String "measurementSource") "unconfigured" }}
+                    <details class="size-h6 color-subdue"><summary>Not configured · setup</summary><p>{{ .String "description" }}</p></details>
+                    {{ else if .String "description" }}<p class="size-h6 color-subdue">{{ .String "description" }}</p>{{ end }}
+                    {{ if ne (.String "measurementSource") "none" }}<p class="size-h6 color-subdue">{{ .String "measurementSource" }}{{ if .Exists "measuredAt" }} · Last checked <span class="df-measurement-time" title="{{ .String "measuredAt" }}" {{ .String "measuredAt" | parseTime "rfc3339" | toRelativeTime }}></span>{{ if not (.Bool "fresh") }} · <strong>Stale</strong>{{ end }}{{ else if ne (.String "measurementSource") "unconfigured" }} · Awaiting first check{{ end }}</p>{{ end }}
+                  </div>
+                  <div class="df-row-links size-h6">
+                    {{ if .String "signin" }}<a href="{{ .String "signin" }}" target="_blank" rel="noreferrer">Open</a>{{ else }}<span aria-disabled="true">Open</span>{{ end }}
+                    {{ if .String "status" }}<a href="{{ .String "status" }}" target="_blank" rel="noreferrer">{{ .String "statusLabel" }}</a>{{ else }}<span aria-disabled="true">Status</span>{{ end }}
+                  </div>
+                </div>
+                {{ end }}
+                {{ if ne .Response.StatusCode 200 }}
+                <p class="color-subdue">Deployment monitoring is unavailable.</p>
+                {{ else }}
+                {{ $environment := .Options.StringOr "environment" "live" }}
+                {{ if eq $environment "others" }}
+                <p class="size-h6 color-subdue margin-bottom-10">Refresh every minute · containers and native services every minute, health URLs every two, the internet DNS check every five. Server rows appear only on a copy of Dragonfly that runs on that server. Stop frees RAM and pauses the service's check until you start it; protected ones (the dashboard, tailnet, DNS, metrics) have no buttons.</p>
+                <div class="df-environment">
+                {{ if .JSON.Exists "flash" }}<p class="df-flash {{ if .JSON.Bool "flash.ok" }}df-flash-ok{{ else }}df-flash-error{{ end }}" role="status">{{ .JSON.String "flash.message" }}</p>{{ end }}
+                {{ with .JSON.String "controlError" }}<p class="color-negative">Container control is unavailable: {{ . }}.</p>
+                <p class="size-h6 color-subdue margin-bottom-10">Is Dragonfly's socket proxy running? ./install.sh --status on the server says what's wrong.</p>{{ end }}
+                {{ $services := .JSON.Array "environment.services" }}{{ $label := .JSON.String "environment.label" }}{{ $metrics := .JSON.String "metricsUrl" }}
+                {{ if eq (len $services) 0 }}<p class="color-subdue">No dev checks yet. On a server, ./install.sh turns on discovery; otherwise wait for the first Gatus results.</p>{{ end }}
+                {{ range .JSON.Array "environment.groups" }}{{ $group := .String "label" }}
+                <section class="df-deployment-kind">
+                  <h3 class="size-h3 color-highlight margin-bottom-10">{{ $group }}</h3>
+                  <div class="df-service-grid">
+                  {{ range $services }}{{ if eq (.String "group") $group }}
+                    <section class="df-deployment{{ if .Exists "control" }} df-controlled{{ end }}" id="df-service-others-{{ .String "name" }}" data-df-search data-name="{{ .String "label" }}" data-context="Apps · {{ $label }} · {{ $group }}">
+                      {{ template "df-service-row" . }}
+                      {{ if .Exists "control" }}{{ $target := .String "label" }}{{ $action := .String "control.action" }}{{ $state := .String "control.state" }}
+                      <div class="df-row-control size-h6">
+                        <div class="df-ct-head">
+                          {{ if .Bool "control.running" }}<span class="df-pill df-pill-ok">Running</span>
+                          {{ else if .Bool "control.stoppedByYou" }}<span class="df-pill df-pill-idle">Stopped by you</span>
+                          {{ else if or (eq $state "restarting") (eq $state "paused") (eq $state "activating") (eq $state "deactivating") (eq $state "reloading") }}<span class="df-pill df-pill-warn">{{ if eq $state "paused" }}Paused{{ else if eq $state "restarting" }}Restarting{{ else if eq $state "activating" }}Starting{{ else if eq $state "deactivating" }}Stopping{{ else }}Reloading{{ end }}</span>
+                          {{ else if eq $state "created" }}<span class="df-pill df-pill-idle">Created</span>
+                          {{ else if eq $state "unknown" }}<span class="df-pill df-pill-idle">Unknown</span>
+                          {{ else if eq $state "failed" }}<span class="df-pill df-pill-bad">Failed</span>
+                          {{ else }}<span class="df-pill df-pill-bad">Stopped</span>{{ end }}
+                          {{ if .Bool "control.protected" }}<span class="df-pill df-pill-idle" title="Not stopped from the dashboard: Dragonfly, the tailnet, DNS or metrics rely on it">Protected</span>{{ end }}
+                        </div>
+                        {{ if eq (.String "control.kind") "service" }}<p class="color-subdue df-ct-image">systemd · {{ .String "control.status" }}</p>
+                        {{ else }}<p class="color-subdue df-ct-image">{{ .String "control.image" }} · {{ .String "control.status" }}</p>{{ end }}
+                        {{ if and (.Bool "control.running") (eq (.String "control.kind") "container") }}{{ if .Bool "control.measured" }}
+                        <div class="df-meters">
+                          <span>RAM</span><span class="df-meter" aria-hidden="true"><span style="width: {{ .Int "control.memBar" }}%"></span></span><span class="df-meter-text">{{ .String "control.memText" }}</span>
+                          <span>CPU</span><span class="df-meter" aria-hidden="true"><span style="width: {{ .Int "control.cpuBar" }}%"></span></span><span class="df-meter-text">{{ .String "control.cpuText" }}</span>
+                        </div>
+                        {{ else }}<p class="color-subdue">Measuring…</p>{{ end }}{{ end }}
+                        <div class="df-ct-actions">
+                          {{ if .Bool "control.protected" }}
+                          {{ else if .Bool "control.running" }}
+                          <form method="post" action="{{ $action }}/stop"><button type="submit" class="df-btn df-btn-stop" aria-label="Stop {{ $target }}">Stop</button></form>
+                          <form method="post" action="{{ $action }}/restart"><button type="submit" class="df-btn" aria-label="Restart {{ $target }}">Restart</button></form>
+                          {{ else }}
+                          <form method="post" action="{{ $action }}/start"><button type="submit" class="df-btn df-btn-start" aria-label="Start {{ $target }}">Start</button></form>
+                          {{ end }}
+                          {{ if and $metrics (eq (.String "control.kind") "container") }}<a class="df-ct-link" href="{{ $metrics }}" target="_blank" rel="noreferrer">Metrics</a>{{ end }}
+                          {{ with .String "control.logsUrl" }}<a class="df-ct-link" href="{{ . }}" target="_blank" rel="noreferrer">Logs</a>{{ end }}
+                        </div>
+                      </div>
+                      {{ end }}
+                    </section>
+                  {{ end }}{{ end }}
+                  </div>
+                </section>
+                {{ end }}
+                {{ if .JSON.Exists "disk" }}
+                <div class="df-disk">
+                  <div class="df-disk-totals">
+                    <p class="color-highlight">Disk</p>
+                    {{ if .JSON.Exists "disk.measuredAt" }}
+                    <p class="size-h6">Images {{ .JSON.String "disk.imagesText" }} · build cache {{ .JSON.String "disk.buildCacheText" }} · dangling images {{ .JSON.String "disk.danglingText" }}</p>
+                    <p class="size-h6 color-subdue">About {{ .JSON.String "disk.reclaimableText" }} reclaimable · measured <span {{ .JSON.String "disk.measuredAt" | parseTime "rfc3339" | toRelativeTime }}></span> ago{{ with .JSON.String "disk.error" }} · last refresh failed: {{ . }}{{ end }}</p>
+                    {{ else if .JSON.String "disk.error" }}<p class="size-h6 color-negative">{{ .JSON.String "disk.error" }}</p>
+                    {{ else }}<p class="size-h6 color-subdue">Measuring…</p>{{ end }}
+                  </div>
+                  <details class="df-confirm size-h6">
+                    <summary class="df-btn">Reclaim disk</summary>
+                    <form method="post" action="/api/disk/prune">
+                      <p>Removes unused build cache and dangling images. Containers, their images and volumes stay.</p>
+                      <button type="submit" class="df-btn df-btn-stop">Reclaim now</button>
+                    </form>
+                  </details>
+                </div>
+                {{ end }}
+                </div>
+                {{ else }}
+                <p class="size-h6 color-subdue margin-bottom-10">Refresh every minute · scheduled Gatus checks every two minutes and backend health. Dependency latency is shown only when reported by the backend.</p>
+                <div class="df-environment">
+                {{ range .JSON.Array "environments" }}{{ if eq (.String "id") $environment }}{{ $label := .String "label" }}
+                <section class="df-deployment-kind">
+                  <h3 class="size-h3 color-highlight margin-bottom-10">Websites</h3>
+                  <div class="df-service-grid">
+                  {{ range .Array "services" }}{{ if eq (.String "kind") "website" }}
+                    <section class="df-deployment" id="df-service-{{ $environment }}-{{ .String "name" }}" data-df-search data-name="{{ .String "label" }}" data-context="Apps · {{ $label }} · Websites">{{ template "df-service-row" . }}</section>
+                  {{ end }}{{ end }}
+                  </div>
+                </section>
+                {{ $services := .Array "services" }}
+                {{ range $services }}{{ if and (eq (.String "kind") "backend") (eq (.String "name") "spreadaot_api") }}{{ $app := .String "label" }}
+                <section class="df-deployment-kind">
+                  <h3 class="size-h3 color-highlight margin-bottom-10">{{ $app }}</h3>
+                  <div class="df-backends">
+                    <section id="df-service-{{ $environment }}-{{ .String "name" }}" data-df-search data-name="{{ $app }}" data-context="Apps · {{ $label }} · {{ $app }}" class="df-deployment df-backend df-backend-wide">
+                      {{ template "df-service-row" . }}
+                      {{ if gt (len (.Array "dependencies")) 0 }}
+                      <ul class="df-dependencies df-service-grid list">
+                        {{ $parent := .String "name" }}
+                        {{ range .Array "dependencies" }}<li id="df-service-{{ $environment }}-{{ $parent }}-{{ .String "name" }}" data-df-search data-name="{{ .String "label" }}" data-context="Apps · {{ $label }} · {{ $app }} dependencies">{{ template "df-service-row" . }}</li>{{ end }}
+                      </ul>
+                      {{ end }}
+                    </section>
+                  </div>
+                </section>
+                {{ end }}{{ end }}
+                <section class="df-deployment-kind">
+                  <h3 class="size-h3 color-highlight margin-bottom-10">Standalone</h3>
+                  <div class="df-backends">
+                  {{ range $services }}{{ if and (eq (.String "kind") "backend") (ne (.String "name") "spreadaot_api") }}
+                    <section id="df-service-{{ $environment }}-{{ .String "name" }}" data-df-search data-name="{{ .String "label" }}" data-context="Apps · {{ $label }} · Standalone" class="df-deployment df-backend df-backend-compact">
+                      {{ template "df-service-row" . }}
+                      {{ if gt (len (.Array "dependencies")) 0 }}
+                      <ul class="df-dependencies df-service-grid list">
+                        {{ $parent := .String "name" }}{{ $parentLabel := .String "label" }}
+                        {{ range .Array "dependencies" }}<li id="df-service-{{ $environment }}-{{ $parent }}-{{ .String "name" }}" data-df-search data-name="{{ .String "label" }}" data-context="Apps · {{ $label }} · {{ $parentLabel }} dependencies">{{ template "df-service-row" . }}</li>{{ end }}
+                      </ul>
+                      {{ end }}
+                    </section>
+                  {{ end }}{{ end }}
+                  </div>
+                </section>
+                {{ end }}{{ end }}
+                </div>
+                {{ end }}
+                {{ end }}
+
+            - type: custom-api
+              title: Staging
+              cache: 1m
+              url: http://127.0.0.1:7801/deployments
+              options: { environment: staging }
+              template: *deployments-template
+
+            # Every container and native service on the server, A to Z, each
+            # with its controls. A 1s cache so the page shows the new state
+            # right after an action; plain forms post to the gateway.
+            - type: custom-api
+              title: Dev
+              cache: 1s
+              url: http://127.0.0.1:7801/dev
+              options: { environment: others }
+              template: *deployments-template

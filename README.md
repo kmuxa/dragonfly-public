@@ -6,8 +6,8 @@ running from one Docker image on Render and Modal (Koyeb optional). Phone-first.
 | Page | What's on it | Accent |
 |---|---|---|
 | **Home** | search, clock, runtime-visible CPU/memory/root disk, calendar, my events, todo, remote jobs, reads (AI · code · tech · business · education · jobs), Social · AI voices, videos, new TV by genre, GSE + global markets, scripture of the day | theme palette |
-| **Muxaase** | Live, Staging and Others tabs (everything running on the server: containers and native services, Dragonfly mirrors, your own checks); Websites before Backend, full-width Spreadaot dependencies, compact backend row, Status actions, Open Gatus | theme palette |
-| **Third Parties** (`/services`) | Dev (Hosting & Compute, Databases), General (Money, Security, AI, Storage, Everyday), then Media | theme palette |
+| **Apps** (`/apps`) | Live, Staging and Dev tabs. Live and Staging: Websites, then the backend app with its dependencies under its own name, then Standalone backends; Status actions, Open Gatus. Dev: everything running on the server (containers and native services, your own checks), A to Z, each with Start, Stop and Restart | theme palette |
+| **Platforms** (`/platforms`) | Providers by category (AI, Databases, Everyday, Hosting & Compute, Money, Security, Storage), A to Z, then Media | theme palette |
 
 Search on every page indexes the authenticated dashboard's widget names, loaded article titles and
 summaries, video titles/channels, tasks, jobs, events, service/dependency cards and bookmarks. It includes
@@ -36,14 +36,14 @@ Restart the container after changing environment variables or monitoring metadat
 See [monitoring and feed setup](docs/monitoring.md) for the complete inventory, URL overrides, Live/Staging
 isolation, health mappings, legacy fallbacks, source verification and API/cache behavior.
 
-- `SVC_<ID>_URL`, `_STATUS_URL`, `_STATUS_API`, `_LABEL`, `_ICON` customize Third Parties rows.
+- `SVC_<ID>_URL`, `_STATUS_URL`, `_STATUS_API`, `_LABEL`, `_ICON` customize Platforms rows.
 - `SVC_<ID>_NEWS_RSS` and `_NEWS_URL` remain available to the private provider-news API; its Home group was removed.
 - `SOCIAL_<ID>_RSS` enables Sam Altman, OpenAI, Anthropic, Google DeepMind or Hugging Face feeds.
   Blank feeds show a setup hint without contacting X.
 - `DEPLOY_<LIVE|STAGING>_<ID>_URL`, `_STATUS_URL`, `_HEALTH_URL`, `_HEALTH_TOKEN` configure deployments.
 - `GATUS_SLACK_WEBHOOK_URL` retains scheduled check alerts. Private backend credentials use bearer tokens.
 
-Third Parties retains `/services`, stacked Dev → General → Media. Firebase Cloud Messaging has product-specific status. Each row shows **Open** and **Status** (or **Backend health**),
+Platforms lists every category A to Z, each provider A to Z within it, then Media. Firebase Cloud Messaging has product-specific status. Each row shows **Open** and **Status** (or **Backend health**),
 measurement source, freshness and latency. Provider APIs report operational status; plain HTTP checks
 explicitly describe reachability. A reachable status website alone leaves service health **Unknown**.
 
@@ -70,11 +70,11 @@ defaults other `${VAR}` references to empty, starts four processes and exits if 
 listeners stay on loopback. `/ping` is public for host health checks. `/gatus/`, its assets, badges and
 APIs require Google login; dashboard pages also retain the Glance password lock.
 
-Gatus checks Muxaase-owned deployments, Dragonfly mirrors and, on a copy running on a server, every
+Gatus checks Muxaase-owned deployments and, on a copy running on a server, every
 container and native service there ([recipe](deploy/server/README.md)); external provider checks are removed.
-Third Parties cards continue to show their existing provider status. Gatus v5.37.0 is built from a verified pinned source archive, with its Vue frontend compiled for
+Platforms cards continue to show their existing provider status, Render's included. Gatus v5.37.0 is built from a verified pinned source archive, with its Vue frontend compiled for
 `/gatus/` using [`build/gatus-prefix.patch`](build/gatus-prefix.patch). There is no request-time JavaScript
-rewriting. Muxaase refreshes deployment content every minute while visible; checks run every two
+rewriting. Apps refreshes deployment content every minute while visible; checks run every two
 minutes. **Last checked**, **Awaiting first check**, **Stale** and **Not configured** distinguish actual
 measurements from configuration. Glance's runtime statistics may describe the surrounding VM rather
 than container limits. Sigina is the default appearance: a clear wolf photo, pale Slate text and
@@ -125,14 +125,20 @@ Google accounts allowed in, a dashboard password, and optionally a Telegram bot 
 It generates the other secrets, builds the image, starts it, shares it on your tailnet at
 `https://<server>.<tailnet>.ts.net:8882` and tells you what to do next.
 
-Everything that runs on the server then appears under **Muxaase › Others** within a minute, with
+Everything that runs on the server then appears under **Apps › Dev**, A to Z, within a minute, with
 nothing to restart. That covers every container, however it was started, and every native service
 that an installer describes in a [service manifest](deploy/server/README.md#service-manifests)
 (`~/.config/services.d/*.json`). Services meant to run all the time alert when they go down.
-**Muxaase › Top consumers** shows every container's RAM and CPU, and stops, starts and restarts them
-through Dragonfly's own locked-down socket proxy; the dashboard, tailnet, DNS and metrics containers
-are protected ([container control](deploy/server/README.md#container-control)). Safe to run again;
+Each container's row there shows its RAM and CPU, and stops, starts and restarts it through
+Dragonfly's own locked-down socket proxy; the dashboard, tailnet, DNS and metrics containers are
+protected ([container control](deploy/server/README.md#container-control)). Native services whose
+manifest names a `unit` get the same buttons, carried out on the host by `dragonfly-control.path`. Safe to run again;
 `--status`, `--update`, `--telegram` and `--remove` cover the rest. See [deploy/server](deploy/server/README.md).
+
+**Version:** every page's footer shows the running version, `VERSION` plus the git commit it was
+built from, e.g. `Dragonfly 1.0.0 (a1b2c3d)`. On a server, `./install.sh --version` (or `--status`)
+shows it too and warns when it differs from the checked-out code; `docker compose logs` prints it at
+startup.
 
 **Updating:** `cd ~/dragonfly && ./install.sh --update` pulls the latest code, rebuilds and restarts.
 Your `.env` settings and custom checks are kept; only the Gatus check history starts fresh. See

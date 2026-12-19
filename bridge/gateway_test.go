@@ -29,8 +29,8 @@ func TestGatewayRoutes(t *testing.T) {
 	gateway := newGateway(glanceURL, gatusURL, nil)
 	for _, tc := range []struct{ path, want string }{
 		{"/home", "glance GET /home"},
-		{"/services", "glance GET /services"},
-		{"/muxaase", "glance GET /muxaase"},
+		{"/platforms", "glance GET /platforms"},
+		{"/apps", "glance GET /apps"},
 		{"/assets/dragonfly.css", "glance GET /assets/dragonfly.css"},
 		{"/deployments", "glance GET /deployments"}, // Never route browsers to private bridge APIs.
 		{"/gatus-other", "glance GET /gatus-other"},

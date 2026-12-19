@@ -4,6 +4,7 @@
 #   ./install.sh --update     pull the latest code, rebuild and restart
 #   ./install.sh --telegram   set up or change Telegram alerts
 #   ./install.sh --status     is it running, and what is it checking?
+#   ./install.sh --version    which version is running, and which one is checked out
 #   ./install.sh --env        add settings new in .env.example to .env (works anywhere)
 #   ./install.sh --restart    restart it, e.g. after editing deploy/server/custom/
 #   ./install.sh --remove     stop and remove the container (settings are kept)
@@ -19,6 +20,7 @@ COMPOSE_ENV="$DEPLOY/.env"
 IMAGE=dragonfly:server
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 FACTS_UNIT=dragonfly-facts
+CONTROL_UNIT=dragonfly-control
 SERVE=1
 DNS_NAME=""
 READY_TIMEOUT=${READY_TIMEOUT:-180} # seconds to wait after starting
@@ -338,8 +340,12 @@ manifest_networks() {
 configure_server() {
   say "This server"
   local count others
-  mkdir -p "$SERVICES_DIR" "$FACTS_DIR"
+  mkdir -p "$SERVICES_DIR" "$FACTS_DIR" "$FACTS_DIR/requests"
   chmod 755 "$SERVICES_DIR" "$FACTS_DIR"
+  # Start/Stop/Restart requests for native services. Dragonfly writes here as a
+  # member of your group (CONTROL_GID); nobody else can.
+  chgrp "$(id -g)" "$FACTS_DIR/requests"
+  chmod 2770 "$FACTS_DIR/requests"
   count=$(find "$SERVICES_DIR" -maxdepth 1 -name '*.json' | wc -l | tr -d ' ')
   ok "service manifests: $count in $SERVICES_DIR (new ones are picked up within a minute)"
   [[ -n $NETWORK ]] || NETWORK=$(manifest_networks | sort | uniq -c | sort -rn | awk 'NR == 1 { print $2 }')
@@ -364,6 +370,7 @@ configure_server() {
   env_put "$COMPOSE_ENV" SERVER_NAME "$SERVER"
   env_put "$COMPOSE_ENV" SERVICES_DIR "$SERVICES_DIR"
   env_put "$COMPOSE_ENV" FACTS_DIR "$FACTS_DIR"
+  env_put "$COMPOSE_ENV" CONTROL_GID "$(id -g)"
   env_put "$COMPOSE_ENV" MONITOR_NETWORK "$NETWORK"
   env_put "$COMPOSE_ENV" DOCKER_PROXY_NETWORK "$PROXY_NETWORK"
   env_put "$COMPOSE_ENV" DRAGONFLY_PORT "$PORT"
@@ -408,11 +415,47 @@ UNIT
     sudo loginctl enable-linger "$USER" || warn "run: sudo loginctl enable-linger $USER"
   fi
   ok "native services: checked every minute by $FACTS_UNIT.timer"
+  configure_native_control
+}
+
+# Start, Stop and Restart for native services: Dragonfly drops a request into
+# FACTS_DIR/requests, and this path unit runs control.py on it, which acts
+# only on the unit a manifest names.
+configure_native_control() {
+  cat >"$UNIT_DIR/$CONTROL_UNIT.service" <<UNIT
+[Unit]
+Description=Start, stop or restart a native service for Dragonfly
+
+[Service]
+Type=oneshot
+Environment=SERVICES_DIR=$SERVICES_DIR
+Environment=FACTS_FILE=$FACTS_DIR/facts.json
+Environment=REQUESTS_DIR=$FACTS_DIR/requests
+Environment=RESULTS_FILE=$FACTS_DIR/control.json
+ExecStart=/usr/bin/env python3 $DEPLOY/control.py
+UNIT
+  cat >"$UNIT_DIR/$CONTROL_UNIT.path" <<UNIT
+[Unit]
+Description=Watch for Dragonfly's native service requests
+
+[Path]
+PathChanged=$FACTS_DIR/requests
+
+[Install]
+WantedBy=paths.target
+UNIT
+  systemctl --user daemon-reload
+  if systemctl --user enable --now "$CONTROL_UNIT.path" >/dev/null 2>&1; then
+    ok "native services: Start, Stop and Restart through $CONTROL_UNIT.path"
+  else
+    warn "couldn't start $CONTROL_UNIT.path, so native services have no buttons"
+  fi
 }
 
 remove_facts() {
-  systemctl --user disable --now "$FACTS_UNIT.timer" >/dev/null 2>&1 || true
-  rm -f "${UNIT_DIR:?}/${FACTS_UNIT:?}.service" "${UNIT_DIR:?}/${FACTS_UNIT:?}.timer"
+  systemctl --user disable --now "$FACTS_UNIT.timer" "$CONTROL_UNIT.path" >/dev/null 2>&1 || true
+  rm -f "${UNIT_DIR:?}/${FACTS_UNIT:?}.service" "${UNIT_DIR:?}/${FACTS_UNIT:?}.timer" \
+    "${UNIT_DIR:?}/${CONTROL_UNIT:?}.service" "${UNIT_DIR:?}/${CONTROL_UNIT:?}.path"
   systemctl --user daemon-reload >/dev/null 2>&1 || true
 }
 
@@ -449,12 +492,39 @@ configure_control() {
 build() {
   say "Building"
   step "building the image (the first time takes several minutes)"
+  DRAGONFLY_REVISION=$(git -C "$DIR" rev-parse --short=7 HEAD 2>/dev/null || true)
+  export DRAGONFLY_REVISION
   compose build --pull </dev/null >/dev/null 2>"$DEPLOY/.build.log" || {
     tail -n 30 "$DEPLOY/.build.log" | sed 's/^/      /'
     die "the build failed; the full log is in $DEPLOY/.build.log"
   }
   rm -f "$DEPLOY/.build.log"
-  ok "image built"
+  ok "image built: $(code_version)"
+}
+
+# The version checked out here: VERSION and the git commit.
+code_version() {
+  local rev
+  rev=$(git -C "$DIR" rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
+  printf '%s (%s)' "$(tr -d ' \n' <"$DIR/VERSION" 2>/dev/null || echo unknown)" "$rev"
+}
+
+# The version the running container was built from; empty when it isn't running.
+running_version() {
+  compose exec -T dragonfly cat /app/version 2>/dev/null </dev/null | tr -d '\r\n' || true
+}
+
+show_version() {
+  local live code
+  code=$(code_version)
+  live=$(running_version)
+  if [[ -z $live ]]; then
+    warn "not running; the code here is $code"
+  elif [[ $live == "$code" ]]; then
+    ok "version $live"
+  else
+    warn "running $live, but the code here is $code: ./install.sh rebuilds it"
+  fi
 }
 
 start() {
@@ -547,6 +617,11 @@ verify() {
       warn "host facts are ${age}s old: systemctl --user status $FACTS_UNIT.timer"
     fi
   fi
+  if systemctl --user is-active --quiet "$CONTROL_UNIT.path" 2>/dev/null; then
+    ok "native services: $CONTROL_UNIT.path is waiting for Start, Stop and Restart"
+  elif [[ -f $UNIT_DIR/$CONTROL_UNIT.path ]]; then
+    warn "$CONTROL_UNIT.path isn't running, so native service buttons won't work: systemctl --user status $CONTROL_UNIT.path"
+  fi
   if grep -q 'configuredProviders=\[[^]]*telegram' <<<"$logs"; then
     ok "Telegram alerts active"
   fi
@@ -558,11 +633,11 @@ summary() {
   user=$(env_get "$ENV_FILE" GLANCE_USER)
   say "Done"
   cat <<MSG
-  Open ${C_BOLD}$(url)/muxaase${C_OFF}
+  Open ${C_BOLD}$(url)/apps${C_OFF}
     1. Sign in with Google: $(env_get "$ENV_FILE" ALLOWED_EMAILS)
     2. Then the dashboard login: user "$user" and the password you chose.
-  Everything on this server is under Muxaase > Others, and in Gatus at $(url)/gatus/
-  Every container's RAM and CPU, with stop, start and restart: Muxaase > Top consumers.
+  Everything on this server is under Apps > Dev, A to Z, and in Gatus at $(url)/gatus/
+  Each container shows its RAM and CPU there, with Stop, Start and Restart; so do native services.
 
   If Google says "redirect_uri_mismatch", add this to your OAuth client's redirect URIs:
     $(url)/oauth2/callback
@@ -575,6 +650,7 @@ MSG
 
   ./install.sh --status    is it running, and what is it checking?
   ./install.sh --update    get the latest version
+  ./install.sh --version   which version is running
   docker compose --project-directory $DEPLOY logs -f    live logs
 MSG
 }
@@ -582,6 +658,7 @@ MSG
 show_status() {
   say "Dragonfly"
   if running; then ok "container running"; else bad "container not running (start it: ./install.sh)"; fi
+  show_version
   if [[ $(curl -s -o /dev/null -m 3 -w '%{http_code}' "http://127.0.0.1:$PORT/ping") == 200 ]]; then
     ok "answering on 127.0.0.1:$PORT"
   else
@@ -656,15 +733,17 @@ main() {
       --update) action=update ;;
       --telegram) action=telegram ;;
       --status) action=status ;;
+      --version) action=version ;;
       --env) action="env" ;;
       --remove) action=remove ;;
       --restart) action=restart ;;
-      -h | --help) sed -n '2,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; return 0 ;;
+      -h | --help) sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; return 0 ;;
       *) die "unknown option $a (see --help)" ;;
     esac
   done
   [[ $action == env ]] && { env_command; return 0; }
   load_settings
+  [[ $action == version ]] && { show_version; return 0; }
   preflight
   case $action in
     install) install ;;

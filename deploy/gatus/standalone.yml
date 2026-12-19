@@ -1,4 +1,4 @@
-# Defines listener/storage once; owned mirror definitions come from the shared file.
+# Defines listener/storage once; owned checks come from the generator.
 # Docker publishes the port only on host loopback.
 web:
   address: 0.0.0.0

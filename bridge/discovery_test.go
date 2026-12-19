@@ -360,7 +360,6 @@ func TestLoadOthers(t *testing.T) {
 	old := monitoring
 	t.Cleanup(func() { monitoring = old })
 	monitoring.Environments = []environmentConfig{{ID: "live", Deployments: []deploymentConfig{{GatusGroup: "Live"}}}}
-	t.Setenv("DF_RENDER_URL", "https://dragonfly.onrender.com")
 	t.Setenv("SERVER_NAME", "envy")
 	rows := buildServer(nil, []serviceManifest{
 		{Schema: 1, ID: "beszel", Description: "Server metrics", URL: "https://lab.example:8090", HealthURL: "http://beszel:8090/api/health"},
@@ -372,7 +371,7 @@ func TestLoadOthers(t *testing.T) {
 		{Key: "envy_beszel", Name: "beszel", Group: "envy", Results: []gatusResult{{Success: true, Timestamp: time.Now(), Duration: &duration}}},
 		{Name: "internet", Group: "envy", Results: []gatusResult{{Success: false, Timestamp: time.Now()}}},
 		{Name: "old-app", Group: "envy", Results: []gatusResult{{Success: true, Timestamp: time.Now()}}},
-		{Name: "Render", Group: mirrorGroup, Results: []gatusResult{{Success: true, Timestamp: time.Now()}}},
+		{Name: "Zulu", Group: "Network", Results: []gatusResult{{Success: true, Timestamp: time.Now()}}},
 		{Name: "router", Group: "Network", Results: []gatusResult{{Success: true, Timestamp: time.Now()}}},
 		{Name: "site", Group: "Live"},
 	}
@@ -381,8 +380,16 @@ func TestLoadOthers(t *testing.T) {
 	for _, gr := range env.Groups {
 		groups = append(groups, gr.Label)
 	}
-	if strings.Join(groups, ",") != "envy,Offsite,Dragonfly mirrors,Network" {
-		t.Fatalf("group order: %v", groups)
+	if strings.Join(groups, ",") != "envy,Offsite,Network" || env.Label != "Dev" {
+		t.Fatalf("group order: %v (%s)", groups, env.Label)
+	}
+	var labels []string
+	for _, s := range env.Services {
+		labels = append(labels, s.Label)
+	}
+	// A to Z, ignoring case, whatever the source.
+	if strings.Join(labels, ",") != "backups,beszel,internet,notes,old-app,router,Zulu" {
+		t.Fatalf("row order: %v", labels)
 	}
 	got := map[string]deploymentStatus{}
 	for _, s := range env.Services {
@@ -399,9 +406,6 @@ func TestLoadOthers(t *testing.T) {
 	}
 	if o := got["old-app"]; !strings.HasPrefix(o.Description, "No longer found on this server") {
 		t.Fatalf("old-app: %+v", o)
-	}
-	if r := got["Render"]; r.SignIn != "https://dragonfly.onrender.com" || r.State != "ok" {
-		t.Fatalf("mirror: %+v", r)
 	}
 	if _, ok := got["site"]; ok {
 		t.Fatal("Live checks stay on the Live tab")
