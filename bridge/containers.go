@@ -451,6 +451,25 @@ func newContainerControl(proxyURL string) (*containerControl, error) {
 	return c, nil
 }
 
+// links gives the Beszel and Dozzle addresses: BESZEL_URL and DOZZLE_URL when
+// set, otherwise the url of the inventory's "beszel" or "dozzle" service.
+func (c *containerControl) links(inv *homelabInventory) (beszel, dozzle string) {
+	beszel, dozzle = c.beszel, c.dozzle
+	if inv == nil {
+		return beszel, dozzle
+	}
+	for _, s := range inv.Services {
+		u := strings.TrimRight(safeURL(s.URL), "/")
+		switch id := strings.ToLower(s.ID); {
+		case id == "beszel" && beszel == "":
+			beszel = u
+		case id == "dozzle" && dozzle == "":
+			dozzle = u
+		}
+	}
+	return beszel, dozzle
+}
+
 func originOf(raw string) string {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
@@ -649,7 +668,8 @@ func (c *containerControl) snapshot(ctx context.Context) (containersResponse, er
 		}
 	}
 	marks := c.state.read()
-	resp := containersResponse{Containers: make([]containerRow, 0, len(list)), MetricsURL: c.beszel}
+	beszel, dozzle := c.links(currentHomelab())
+	resp := containersResponse{Containers: make([]containerRow, 0, len(list)), MetricsURL: beszel}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, ct := range list {
@@ -657,8 +677,8 @@ func (c *containerControl) snapshot(ctx context.Context) (containersResponse, er
 		row := containerRow{Name: name, Image: ct.Image, State: ct.State, Status: ct.Status, Running: ct.State == "running", URL: safeURL(ct.Labels[urlLabel])}
 		_, row.StoppedByYou = marks[name]
 		row.StoppedByYou = row.StoppedByYou && !row.Running
-		if c.dozzle != "" && len(ct.ID) >= 12 {
-			row.LogsURL = c.dozzle + "/container/" + ct.ID[:12]
+		if dozzle != "" && len(ct.ID) >= 12 {
+			row.LogsURL = dozzle + "/container/" + ct.ID[:12]
 		}
 		if s, ok := c.samples[ct.ID]; ok && row.Running && s.err == "" {
 			row.Measured = true

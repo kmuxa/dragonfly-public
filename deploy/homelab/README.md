@@ -178,7 +178,7 @@ Settings:
 |---|---|---|
 | `deploy/homelab/.env` | `DOCKER_PROXY_URL` | the socket proxy, default `http://socket-proxy:2375`; set it blank to turn control off |
 | `deploy/homelab/.env` | `DOCKER_PROXY_NETWORK` | the proxy's internal network, default `docker-proxy` (the installer creates it) |
-| `.env` | `BESZEL_URL`, `DOZZLE_URL` | optional: adds Metrics (Beszel) and Logs (Dozzle) links to each row |
+| `.env` | `BESZEL_URL`, `DOZZLE_URL` | optional: Metrics (Beszel) and Logs (Dozzle) links on each row; when blank, the `url` of the inventory's `beszel` and `dozzle` apps |
 
 `./install.sh` and `./install.sh --status` check that the proxy answers. If it doesn't, they print
 what to do and carry on; everything else works without it.

@@ -590,3 +590,26 @@ func TestKickRewritesHomelabChecks(t *testing.T) {
 	}
 	waitFor(1)
 }
+
+func TestContainerLinksFallBackToInventory(t *testing.T) {
+	inv := &homelabInventory{Services: []homelabService{
+		{ID: "Beszel", URL: "https://beszel.lab.ts.net/"},
+		{ID: "dozzle", URL: "https://dozzle.lab.ts.net"},
+		{ID: "notes", URL: "https://notes.lab.ts.net"},
+	}}
+	c := &containerControl{}
+	if b, d := c.links(nil); b != "" || d != "" {
+		t.Fatalf("no settings, no inventory: %q %q", b, d)
+	}
+	if b, d := c.links(inv); b != "https://beszel.lab.ts.net" || d != "https://dozzle.lab.ts.net" {
+		t.Fatalf("from inventory: %q %q", b, d)
+	}
+	c = &containerControl{beszel: "https://metrics.example", dozzle: "https://logs.example"}
+	if b, d := c.links(inv); b != "https://metrics.example" || d != "https://logs.example" {
+		t.Fatalf("settings must win: %q %q", b, d)
+	}
+	unsafe := &homelabInventory{Services: []homelabService{{ID: "dozzle", URL: "javascript:alert(1)"}}}
+	if _, d := (&containerControl{}).links(unsafe); d != "" {
+		t.Fatalf("unsafe url kept: %q", d)
+	}
+}
