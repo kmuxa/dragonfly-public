@@ -66,6 +66,9 @@ COPY --from=bridge /out/bridge ./bridge
 COPY entrypoint.sh ./
 COPY config/ ./config/
 COPY assets/ ./assets/
+# COPY keeps file modes; a private (0600) monitoring.local.json would be
+# unreadable by the unprivileged runtime user and stop the container at startup.
+RUN chmod -R a+rX /app/config /app/assets
 # The version you can always check: VERSION from the repository, and the git
 # commit it was built from (install.sh passes REVISION; Render supplies
 # RENDER_GIT_COMMIT). Shown in the footer, by ./install.sh --status, and by
