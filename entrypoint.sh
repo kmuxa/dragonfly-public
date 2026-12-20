@@ -70,6 +70,10 @@ export OAUTH2_PROXY_COOKIE_REFRESH=1h
 # prune can take a minute; the gateway's own proxies still time out in 15s.
 export OAUTH2_PROXY_UPSTREAM_TIMEOUT=${OAUTH2_PROXY_UPSTREAM_TIMEOUT:-150s}
 export OAUTH2_PROXY_SKIP_PROVIDER_BUTTON=true
+# Installing the dashboard as an app: the browser fetches the manifest and its
+# icons without your login cookie, so these few public files skip the login.
+# Nothing else does.
+export OAUTH2_PROXY_SKIP_AUTH_ROUTES='^/manifest\.json$,^/assets/(app-icon\.png|logo\.svg)$'
 export OAUTH2_PROXY_SILENCE_PING_LOGGING=true
 
 "$BIN_DIR/bridge" & bridge=$!

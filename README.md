@@ -87,6 +87,20 @@ A [standalone Gatus recipe](deploy/gatus/README.md) provides bounded Compose ser
 loopback access, SSH tunnelling and backups. Host selection, provisioning and switching Dragonfly to
 that instance remain deferred. Render and Modal deployment settings are unchanged.
 
+## Install it as an app
+
+Dragonfly is installable, so it opens in its own window without browser tabs or an address bar.
+Sign in once in your browser, then:
+
+- **Chrome, Edge, Brave (desktop):** the install icon in the address bar, or menu → *Install Dragonfly*.
+- **Android (Chrome):** menu → *Install app*.
+- **iPhone/iPad (Safari):** Share → *Add to Home Screen*.
+- **Firefox on desktop** can't install web apps; use a Chromium browser, or `chromium --app=<your URL>`.
+
+Glance supplies the app manifest and icon. Dragonfly lets only `/manifest.json`, `app-icon.png` and
+`logo.svg` skip the Google login, because a browser fetches them without your cookie; every other page still needs it.
+Installing needs HTTPS (or `localhost`). There is no offline mode: the dashboard shows live data.
+
 ## Run locally
 
 Use Colima on macOS for all local container runs, builds and tests; keep Docker Desktop closed.
