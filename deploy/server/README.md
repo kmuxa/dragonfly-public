@@ -298,3 +298,22 @@ Dozzle on the network and sets `LOGS_UPSTREAM` (for the service above, `http://d
 manifest for Dozzle would use `"healthUrl": "http://dozzle:8080/logs/healthcheck"` and
 `"network": "dragonfly-logs"`. Remove any other way in that Dozzle had before, such as a published
 port or a reverse proxy, since anyone who reaches Dozzle directly can claim to be any user.
+
+## Dragonfly Files (optional)
+
+`./install.sh --files` adds phone backup and a file manager for all your cloud accounts: two
+containers in this Compose project (profile `files`), **files-sync** (rclone) and
+**files-browser** (OpenList). The file manager is served at `<PUBLIC_URL>/files/` behind the same
+Google login and dashboard password, and its status is the **Files** panel at the top of Apps ›
+Dev. Like Dozzle, the file manager has no published port: it sits on the internal `files`
+network with Dragonfly and files-sync only, and Dragonfly signs each request in as its admin.
+
+| File | Settings |
+|---|---|
+| `~/.config/dragonfly/files/rclone.conf` | your cloud accounts (`./install.sh --files` runs `rclone config`) |
+| `~/.config/dragonfly/files/files.json` | group A (library), group B (mirror), browse-only accounts, schedule |
+| `deploy/server/.env` | `FILES_ENABLED`, `FILES_CONFIG_DIR`, `FILES_TZ`, `FILES_CACHE_SIZE`, and the generated `FILES_ADMIN_PASSWORD` and `FILES_WEBDAV_PASSWORD` |
+
+`./install.sh --files-phone` makes the phone's files, and `./install.sh --files-off` turns it all
+off, keeping your settings and files. Everything else (accounts, the phone, Telegram, WhatsApp,
+safety rules, commands) is in [docs/files.md](../../docs/files.md).

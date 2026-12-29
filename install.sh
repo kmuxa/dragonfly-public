@@ -3,6 +3,9 @@
 #   ./install.sh              set up everything, asking only for what's missing
 #   ./install.sh --update     pull the latest code, rebuild and restart
 #   ./install.sh --telegram   set up or change Telegram alerts
+#   ./install.sh --files      set up Dragonfly Files: phone backup and every cloud account in one place
+#   ./install.sh --files-phone   make the rclone.conf and script for your Android phone
+#   ./install.sh --files-off  turn Dragonfly Files off (its settings and your files are kept)
 #   ./install.sh --status     is it running, and what is it checking?
 #   ./install.sh --version    which version is running, and which one is checked out
 #   ./install.sh --env        add settings new in .env.example to .env (works anywhere)
@@ -300,6 +303,8 @@ telegram_setup() { # force
     warn "skipped; check the token with @BotFather (/mybots), then run ./install.sh --telegram"
     return 0
   fi
+  # Dragonfly Files' Telegram inbox reads the bot's messages too; pause it meanwhile.
+  compose stop files-sync </dev/null >/dev/null 2>&1 || true
   read -rp "  Now send your bot any message (in a group: add the bot, send /start), then press Enter. " _ || return 0
   reply=$(telegram_api "$token" getUpdates) || reply=""
   chat=$(grep -o '"chat":{"id":-\{0,1\}[0-9]*' <<<"$reply" | tail -n 1 | grep -o -- '-\{0,1\}[0-9]*$') || true
@@ -516,11 +521,20 @@ check_port() {
   esac
 }
 
+# COMPOSE_PROFILES in deploy/server/.env: "control" (the socket proxy) and
+# "files" (Dragonfly Files), each on or off.
+set_profile() { # name on|off
+  local list
+  list=$(env_get "$COMPOSE_ENV" COMPOSE_PROFILES | tr ',' '\n' | { grep -vx -e "$1" -e '' || true; } | paste -sd, -)
+  [[ $2 == on ]] && list=${list:+$list,}$1
+  env_put "$COMPOSE_ENV" COMPOSE_PROFILES "$list"
+}
+
 # Container control runs Dragonfly's own socket proxy (compose profile
 # "control"), in the group that owns the Docker socket.
 configure_control() {
   if env_has "$COMPOSE_ENV" DOCKER_PROXY_URL && [[ -z $(env_get "$COMPOSE_ENV" DOCKER_PROXY_URL) ]]; then
-    env_put "$COMPOSE_ENV" COMPOSE_PROFILES ""
+    set_profile control off
     compose --profile control rm -sf socket-proxy </dev/null >/dev/null 2>&1 || true
     step "container control is off (DOCKER_PROXY_URL is blank in $COMPOSE_ENV)"
     return 0
@@ -528,13 +542,196 @@ configure_control() {
   local gid
   gid=$(stat -c %g /var/run/docker.sock 2>/dev/null) || gid=""
   if [[ ! $gid =~ ^[0-9]+$ ]]; then
-    env_put "$COMPOSE_ENV" COMPOSE_PROFILES ""
+    set_profile control off
     warn "can't read /var/run/docker.sock's group, so container control can't start"
     return 0
   fi
   env_put "$COMPOSE_ENV" DOCKER_GID "$gid"
-  env_put "$COMPOSE_ENV" COMPOSE_PROFILES control
+  set_profile control on
   ok "container control: every container is tracked, through Dragonfly's own socket proxy"
+}
+
+# ── Dragonfly Files (opt in) ───────────────────────────────────────
+# Phone backup and every cloud account in one place: rclone (files-sync) and
+# the OpenList file browser (files-browser), compose profile "files". Your
+# accounts are in FILES_CONFIG_DIR/rclone.conf, the groups in files.json.
+# See docs/files.md.
+RCLONE_IMAGE=rclone/rclone:1.76.1
+FILES_MANIFEST=dragonfly-files.json
+
+files_dir() {
+  local d
+  d=$(env_get "$COMPOSE_ENV" FILES_CONFIG_DIR)
+  printf '%s' "${d:-${XDG_CONFIG_HOME:-$HOME/.config}/dragonfly/files}"
+}
+files_on() { [[ $(env_get "$COMPOSE_ENV" FILES_ENABLED) == 1 ]]; }
+
+# rclone as you, on your rclone.conf; interactive when the terminal is.
+rclone_run() {
+  local tty=()
+  [[ -t 0 ]] && tty=(-it)
+  docker run --rm "${tty[@]}" --user "$(id -u):$(id -g)" -e HOME=/tmp -e RCLONE_CONFIG=/config/rclone.conf \
+    -v "$(files_dir):/config" "$RCLONE_IMAGE" "$@"
+}
+files_remotes() { rclone_run listremotes </dev/null 2>/dev/null | tr -d '\r' | sed 's/:$//'; }
+
+# A JSON list from space-separated remote names that rclone knows.
+json_names() { # "names" "known names, one per line"
+  local out="" n
+  for n in $1; do
+    grep -qxF -- "$n" <<<"$2" || { warn "\"$n\" isn't one of your rclone remotes; left out"; continue; }
+    out+="${out:+, }\"$n\""
+  done
+  printf '[%s]' "$out"
+}
+
+configure_files_accounts() {
+  local dir remotes answer
+  dir=$(files_dir)
+  remotes=$(files_remotes)
+  [[ -t 0 ]] || { [[ -n $remotes ]] || warn "no cloud accounts yet: run ./install.sh --files from a terminal"; return 0; }
+  if [[ -z $remotes ]]; then
+    echo "  Add each cloud account with rclone (n = new remote). Short names help: mega, koofr, gdrive, pcloud, filen."
+    echo "  Google Drive and pCloud: answer \"n\" to \"Use web browser\", then run the rclone authorize command it"
+    echo "  shows on a computer with a browser (docs/files.md explains). Mega, Koofr, Filen: email and password"
+    echo "  (Koofr: an app password from its settings). Quit rclone with q when every account is in."
+    answer=y
+  else
+    ok "cloud accounts in rclone: $(tr '\n' ' ' <<<"$remotes")"
+    answer=$(ask "Add or change cloud accounts now? y/n" n)
+  fi
+  if [[ $answer == [yY]* ]]; then
+    rclone_run config || warn "rclone config ended with an error"
+    remotes=$(files_remotes)
+  fi
+  [[ -n $remotes ]] || { warn "no cloud accounts yet; run ./install.sh --files again to add them"; return 0; }
+  if [[ -f $dir/files.json ]]; then
+    answer=$(ask "Keep the groups in $dir/files.json? y/n" y)
+    [[ $answer == [yY]* ]] && return 0
+  fi
+  echo "  Group A, the library: the phone backs up here. Group B, the mirror: a nightly copy of group A."
+  echo "  Give each group about the same free space; the library can't hold more than the mirror can copy."
+  echo "  Your accounts: $(tr '\n' ' ' <<<"$remotes")"
+  local lib mir browse
+  lib=$(ask "Group A accounts (space-separated)")
+  mir=$(ask "Group B accounts (space-separated)")
+  browse=$(ask "Other accounts to show in the file browser only (Enter for none)")
+  lib=$(json_names "$lib" "$remotes")
+  mir=$(json_names "$mir" "$remotes")
+  browse=$(json_names "$browse" "$remotes")
+  [[ $lib != "[]" ]] || { warn "group A needs at least one account; run ./install.sh --files again"; return 0; }
+  [[ $mir != "[]" ]] || warn "no group B: the library will have no second copy, and the phone won't remove anything"
+  (umask 077 && cat >"$dir/files.json" <<JSON
+{
+  "root": "Dragonfly",
+  "library": $lib,
+  "mirror": $mir,
+  "browse": $browse,
+  "mirrorHour": 3,
+  "healthDays": 30,
+  "trashDays": 30
+}
+JSON
+  )
+  ok "groups saved in $dir/files.json (edit it to change the mirror hour and the rest; docs/files.md)"
+}
+
+configure_files() { # 0: just repair, without questions about accounts
+  say "Dragonfly Files"
+  local dir tz accounts=${1:-1}
+  dir=$(files_dir)
+  mkdir -p "$dir" "$SERVICES_DIR"
+  chmod 700 "$dir"
+  env_put "$COMPOSE_ENV" FILES_ENABLED 1
+  env_put "$COMPOSE_ENV" FILES_CONFIG_DIR "$dir"
+  env_put "$COMPOSE_ENV" FILES_UID "$(id -u)"
+  env_put "$COMPOSE_ENV" FILES_GID "$(id -g)"
+  env_put "$COMPOSE_ENV" FILES_UPSTREAM http://files-browser:5244
+  [[ -n $(env_get "$COMPOSE_ENV" FILES_ADMIN_PASSWORD) ]] || env_put "$COMPOSE_ENV" FILES_ADMIN_PASSWORD "$(openssl rand -hex 24)"
+  [[ -n $(env_get "$COMPOSE_ENV" FILES_WEBDAV_PASSWORD) ]] || env_put "$COMPOSE_ENV" FILES_WEBDAV_PASSWORD "$(openssl rand -hex 24)"
+  tz=$(timedatectl show -p Timezone --value 2>/dev/null || cat /etc/timezone 2>/dev/null || true)
+  env_has "$COMPOSE_ENV" FILES_TZ || env_put "$COMPOSE_ENV" FILES_TZ "${tz:-UTC}"
+  set_profile files on
+  docker image inspect "$RCLONE_IMAGE" >/dev/null 2>&1 || docker pull -q "$RCLONE_IMAGE" </dev/null >/dev/null ||
+    warn "couldn't pull $RCLONE_IMAGE"
+  if ((accounts)); then
+    configure_files_accounts
+  elif [[ ! -f $dir/files.json ]]; then
+    warn "no groups yet ($dir/files.json): run ./install.sh --files"
+  fi
+  # The Open link on its Dev row.
+  cat >"$SERVICES_DIR/$FILES_MANIFEST" <<JSON
+{
+  "schema": 1,
+  "id": "dragonfly-files",
+  "description": "Phone backup and every cloud account in one place",
+  "url": "$(env_get "$ENV_FILE" PUBLIC_URL)/files/",
+  "container": "files-browser",
+  "icon": "mdi:folder-multiple-image"
+}
+JSON
+  chmod 644 "$SERVICES_DIR/$FILES_MANIFEST"
+  ok "on: the file browser at $(env_get "$ENV_FILE" PUBLIC_URL)/files/, status under Apps > Dev"
+}
+
+# The normal install asks once; --files sets it up, --files-off turns it off.
+maybe_files() {
+  if files_on; then
+    configure_files 0
+  elif ! env_has "$COMPOSE_ENV" FILES_ENABLED && [[ -t 0 ]]; then
+    local answer
+    echo
+    echo "  Dragonfly Files (optional): back up your phone's camera and the things you choose to keep"
+    echo "  to free cloud accounts over Wi-Fi, mirror them nightly, and browse every account here."
+    answer=$(ask "Set it up now? (later: ./install.sh --files) y/n" n)
+    if [[ $answer == [yY]* ]]; then configure_files; else env_put "$COMPOSE_ENV" FILES_ENABLED 0; fi
+  fi
+}
+
+files_off() {
+  say "Dragonfly Files"
+  env_put "$COMPOSE_ENV" FILES_ENABLED 0
+  env_put "$COMPOSE_ENV" FILES_UPSTREAM ""
+  set_profile files off
+  rm -f "${SERVICES_DIR:?}/$FILES_MANIFEST"
+  compose --profile files rm -sf files-sync files-browser </dev/null >/dev/null 2>&1 || true
+  ok "off; your accounts and groups stay in $(files_dir), and your files stay in your accounts"
+}
+
+files_phone() {
+  say "Dragonfly Files: your phone"
+  files_on || die "Dragonfly Files is off; set it up first: ./install.sh --files"
+  local out="$HOME/dragonfly-phone"
+  mkdir -p "$out"
+  chmod 700 "$out"
+  (umask 077 && compose exec -T files-sync python3 /app/dragonfly_files.py phone-config </dev/null >"$out/rclone.conf") ||
+    die "couldn't make it; is Files running? ./install.sh --status"
+  cp "$DIR/deploy/files/phone/dragonfly-backup.sh" "$out/"
+  ok "made $out/rclone.conf (it can read and write your library accounts: keep it private) and dragonfly-backup.sh"
+  cat <<MSG
+  On the phone, install Termux and Termux:API from F-Droid, open Termux, then:
+    pkg install -y openssh
+    scp $(id -un)@$(hostname):dragonfly-phone/{rclone.conf,dragonfly-backup.sh} ~/
+    mkdir -p ~/.config/rclone && mv ~/rclone.conf ~/.config/rclone/ && chmod 600 ~/.config/rclone/rclone.conf
+    bash ~/dragonfly-backup.sh setup
+    dragonfly-backup run
+  (Over Tailscale, use this server's Tailscale name or address.) Then delete $out here.
+MSG
+}
+
+files_status() {
+  files_on || return 0
+  if [[ -n $(compose ps -q --status running files-sync 2>/dev/null) ]]; then
+    ok "Files: files-sync running"
+    compose exec -T files-sync python3 /app/dragonfly_files.py check-config </dev/null 2>/dev/null | sed 's/^/    /' || true
+  else
+    warn "Files: files-sync isn't running: docker compose --project-directory $DEPLOY logs files-sync"
+  fi
+  if [[ -n $(compose ps -q --status running files-browser 2>/dev/null) ]]; then
+    ok "Files: the file browser is running at $(env_get "$ENV_FILE" PUBLIC_URL)/files/"
+  else
+    warn "Files: files-browser isn't running: docker compose --project-directory $DEPLOY logs files-browser"
+  fi
 }
 
 build() {
@@ -691,6 +888,11 @@ summary() {
     $(url)/oauth2/callback
 MSG
   [[ -n $(env_get "$ENV_FILE" TELEGRAM_BOT_TOKEN) ]] || printf '\n  No Telegram alerts yet (optional): ./install.sh --telegram\n'
+  if files_on; then
+    printf '\n  Dragonfly Files: %s/files/ (status under Apps > Dev). Your phone: ./install.sh --files-phone\n' "$(url)"
+  else
+    printf '\n  Phone backup and all your cloud accounts in one place (optional): ./install.sh --files\n'
+  fi
   cat <<MSG
 
   ${C_DIM}Optional widgets: add ICS_MINE (calendar), TODOIST_TOKEN or TMDB_TOKEN to
@@ -723,6 +925,7 @@ show_status() {
   fi
   running || return 0
   verify
+  files_status
   local failing
   failing=$(compose logs --since 10m --no-log-prefix 2>&1 | grep 'watchdog.executeEndpoint.*success=false' |
     sed -n 's/.*group=\([^;]*\); endpoint=\([^;]*\);.*/\1 · \2/p' | sort -u) || true
@@ -763,6 +966,7 @@ install() {
   configure_server
   configure_facts
   configure_control
+  maybe_files
   build
   configure_password
   telegram_setup
@@ -785,7 +989,10 @@ main() {
       --env) action="env" ;;
       --remove) action=remove ;;
       --restart) action=restart ;;
-      -h | --help) sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; return 0 ;;
+      --files) action=files ;;
+      --files-phone) action=files-phone ;;
+      --files-off) action=files-off ;;
+      -h | --help) sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; return 0 ;;
       *) die "unknown option $a (see --help)" ;;
     esac
   done
@@ -803,6 +1010,20 @@ main() {
       ;;
     status) show_status ;;
     remove) remove ;;
+    files)
+      [[ -f $ENV_FILE ]] || die "run ./install.sh first"
+      configure_files
+      build
+      start
+      ok "Dragonfly Files is starting; its first check of every account and first mirror run begin now"
+      step "watch them: docker compose --project-directory $DEPLOY logs -f files-sync"
+      step "your phone next: ./install.sh --files-phone"
+      ;;
+    files-phone) files_phone ;;
+    files-off)
+      files_off
+      running && { compose_up && ok "restarted without Files"; }
+      ;;
     restart)
       running || die "it isn't running; start it with ./install.sh"
       compose restart </dev/null >/dev/null
@@ -816,6 +1037,8 @@ main() {
       telegram_setup 1
       if [[ $before != "$(env_get "$ENV_FILE" TELEGRAM_BOT_TOKEN)/$(env_get "$ENV_FILE" TELEGRAM_CHAT_ID)" ]] && running; then
         compose_up && ok "restarted with the new settings"
+      elif files_on && running; then
+        compose_up # starts the Files inbox again
       fi
       ;;
   esac

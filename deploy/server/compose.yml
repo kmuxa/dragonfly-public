@@ -36,6 +36,12 @@ services:
       # Dozzle at /logs/, behind Google login; install.sh sets it when Dozzle
       # is on the logs network below. Blank: no /logs/ route.
       LOGS_UPSTREAM: ${LOGS_UPSTREAM-}
+      # Dragonfly Files (opt in: ./install.sh --files): the file browser at
+      # /files/, signed in for you, and the sync status in Apps › Dev.
+      # Blank: no /files/ route.
+      FILES_UPSTREAM: ${FILES_UPSTREAM-}
+      FILES_ADMIN_PASSWORD: ${FILES_ADMIN_PASSWORD-}
+      FILES_STATUS_FILE: /files-state/status.json
     # Your group, so Dragonfly can write requests into FACTS_DIR/requests (mode 2770).
     group_add:
       - "${CONTROL_GID:-65534}" # nogroup until install.sh sets it
@@ -48,12 +54,16 @@ services:
       # Your own Gatus checks (*.yml), copied in at startup; never overwritten.
       - ./custom:/app/config/gatus.d:ro
       - state:/app/state
+      # Dragonfly Files' status (no secrets); empty unless Files is on.
+      - files-state:/files-state:ro
     networks:
       - monitor
       # Internal: reaches only the socket proxy, which lets in only "dragonfly".
       - docker-proxy
       # Internal: Dozzle trusts Dragonfly's login headers, so only the two share it.
       - logs
+      # Internal: reaches the file browser, which only Dragonfly signs in to.
+      - files
     ports:
       # install.sh shares this port over Tailscale (tailscale serve --https=PORT).
       - "127.0.0.1:${DRAGONFLY_PORT:-8882}:8000"
@@ -91,7 +101,75 @@ services:
       - docker-proxy
     restart: unless-stopped
 
+  # Dragonfly Files (profile "files", ./install.sh --files): rclone pools your
+  # cloud accounts into a library (group A) and a mirror (group B), copies one
+  # to the other nightly, checks every account monthly, sorts Keep and runs the
+  # Telegram inbox; it serves every account over WebDAV to the browser below,
+  # on the internal "files" network only. No files are kept on this server.
+  # See docs/files.md.
+  files-sync:
+    build:
+      context: ../files
+    image: dragonfly-files:server
+    profiles: [files]
+    # Your user, so rclone can refresh the tokens in your rclone.conf.
+    user: "${FILES_UID:-1000}:${FILES_GID:-1000}"
+    env_file:
+      # Only TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are used: the inbox and alerts.
+      - path: ../../.env
+        format: raw
+    environment:
+      TZ: ${FILES_TZ:-UTC}
+      FILES_ADMIN_PASSWORD: ${FILES_ADMIN_PASSWORD-}
+      FILES_WEBDAV_PASSWORD: ${FILES_WEBDAV_PASSWORD-}
+      FILES_CACHE_SIZE: ${FILES_CACHE_SIZE:-2G}
+    volumes:
+      - ${FILES_CONFIG_DIR:-${HOME}/.config/dragonfly/files}:/config
+      - files-state:/state
+      - files-cache:/cache
+    networks:
+      - files
+      - default # the way out, to your cloud accounts
+    cpus: 1
+    mem_limit: 512m
+    restart: unless-stopped
+
+  # OpenList, the file browser: one tree of every account, search by name,
+  # previews and video streaming, at <PUBLIC_URL>/files/ behind Google login.
+  # No published port; Dragonfly's gateway signs you in as its admin.
+  files-browser:
+    image: openlistteam/openlist:v4.2.10
+    profiles: [files]
+    # Its image leaves the data folder to root: hand it to its own user, then
+    # run as that user with the admin password install.sh made (a brand-new
+    # browser is set up by files-sync instead).
+    user: "0:0"
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, SETUID, SETGID]
+    security_opt: [no-new-privileges]
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        chown -R openlist:openlist /opt/openlist/data &&
+        exec su openlist -s /bin/sh -c './openlist admin set "$$FILES_ADMIN_PASSWORD" --no-prefix >/dev/null 2>&1; exec /entrypoint.sh'
+    environment:
+      SITE_URL: /files
+      TZ: ${FILES_TZ:-UTC}
+      FILES_ADMIN_PASSWORD: ${FILES_ADMIN_PASSWORD-}
+    volumes:
+      - files-browser:/opt/openlist/data
+    networks:
+      - files
+      - default # for storages you add yourself in its admin pages, such as Degoo
+    cpus: 1
+    mem_limit: 384m
+    restart: unless-stopped
+
 networks:
+  # Only Dragonfly and the two Files services; no route out.
+  files:
+    internal: true
   monitor:
     external: true
     name: ${MONITOR_NETWORK:-services}
@@ -104,3 +182,6 @@ networks:
 
 volumes:
   state:
+  files-state:
+  files-cache:
+  files-browser:

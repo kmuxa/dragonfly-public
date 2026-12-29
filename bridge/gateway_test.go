@@ -26,7 +26,7 @@ func TestGatewayRoutes(t *testing.T) {
 	defer gatus.Close()
 	glanceURL, _ := url.Parse(glance.URL)
 	gatusURL, _ := url.Parse(gatus.URL)
-	gateway := newGateway(glanceURL, gatusURL, nil, nil)
+	gateway := newGateway(glanceURL, gatusURL, nil, nil, nil)
 	for _, tc := range []struct{ path, want string }{
 		{"/home", "glance GET /home"},
 		{"/platforms", "glance GET /platforms"},
@@ -58,7 +58,7 @@ func TestGatewayRedirectsAndUnavailableUpstreams(t *testing.T) {
 		http.Redirect(w, r, "/?from=index", http.StatusMovedPermanently)
 	}))
 	u, _ := url.Parse(upstream.URL)
-	gateway := newGateway(u, u, nil, nil)
+	gateway := newGateway(u, u, nil, nil, nil)
 	for _, tc := range []struct {
 		path, location string
 		status         int
@@ -103,7 +103,7 @@ func TestHomeRefreshRequiresGlanceSession(t *testing.T) {
 	}))
 	defer upstream.Close()
 	u, _ := url.Parse(upstream.URL)
-	gateway := newGateway(u, u, nil, nil)
+	gateway := newGateway(u, u, nil, nil, nil)
 	for _, authorized := range []bool{false, true} {
 		r := httptest.NewRequest("GET", "/api/home/snapshots", nil)
 		if authorized {
@@ -141,7 +141,7 @@ func TestGatewayLogs(t *testing.T) {
 	defer dozzle.Close()
 	glanceURL, _ := url.Parse(glance.URL)
 	dozzleURL, _ := url.Parse(dozzle.URL)
-	gateway := newGateway(glanceURL, glanceURL, dozzleURL, nil)
+	gateway := newGateway(glanceURL, glanceURL, dozzleURL, nil, nil)
 	get := func(path, email, cookie string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("GET", path, nil)
 		if email != "" {
@@ -178,7 +178,7 @@ func TestGatewayLogs(t *testing.T) {
 	}
 
 	// Without LOGS_UPSTREAM, /logs/ is just a Glance path.
-	off := newGateway(glanceURL, glanceURL, nil, nil)
+	off := newGateway(glanceURL, glanceURL, nil, nil, nil)
 	w := httptest.NewRecorder()
 	off.ServeHTTP(w, httptest.NewRequest("GET", "/logs/", nil))
 	if w.Body.String() != "glance /logs/" {

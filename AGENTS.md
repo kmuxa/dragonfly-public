@@ -10,6 +10,7 @@ Dragonfly is a Glance dashboard behind Google authentication. `entrypoint.sh` st
 - `bridge/`: independent Go module converting ICS feeds into JSON; calendar, provider, news, deployment, server-discovery, and container-control tests live in `*_test.go`, with fixtures in `testdata/`.
 - `config/monitoring.json`: non-secret provider inventory with example deployments (a user's own list goes in the Git-ignored `config/monitoring.local.json`, used instead when present), environment-specific deployments, dependency mappings, and news sources.
 - `Dockerfile`, `render.yaml`, and `deploy/`: container build and Render, Koyeb, and Modal deployment configuration; `install.sh` sets up and runs the dashboard on a server of your own from `deploy/server/`: it discovers every container, reads service manifests (`~/.config/services.d/*.json`), installs the `dragonfly-facts.timer` host timer (`deploy/server/facts.py`) for native services and `dragonfly-control.path` (`deploy/server/control.py`) to start, stop and restart them, and sets up Telegram alerts. Check it with `shellcheck -S warning install.sh`.
+- `deploy/files/`: Dragonfly Files, opt in with `./install.sh --files` (compose profile `files`): `dragonfly_files.py` (the files-sync service: rclone mirror, monthly account checks, Keep sorting, Telegram inbox, OpenList setup), `whatsapp_export.py`, their `test_dragonfly_files.py`, the image's `Dockerfile`, and `phone/dragonfly-backup.sh` (Termux). The bridge's `files.go` serves the file browser at `/files/` and the Dev tab's Files panel. Guide: `docs/files.md`.
 
 ## Build, Test, and Development Commands
 
@@ -21,6 +22,7 @@ Run these from the repository root unless indicated:
 - `docker build -t dragonfly .`: build the complete dashboard image.
 - `docker run --rm --name dragonfly-local --cpus 1 --memory 512m --env-file .env -p 127.0.0.1:8000:8000 dragonfly`: serve the dashboard at `http://localhost:8000`.
 - Inside `bridge/`, run `go test ./...` for tests, `go test -cover ./...` for coverage, and `go vet ./...` for static checks. Its `go.mod` requires Go 1.27.0.
+- Dragonfly Files: `docker build -t dragonfly-files:test deploy/files`, then `docker run --rm -v "$PWD/deploy/files":/src -w /src --entrypoint python3 dragonfly-files:test -m unittest` (rclone's local backend stands in for cloud accounts). Check the phone script with `shellcheck -S warning deploy/files/phone/dragonfly-backup.sh`.
 
 ## Coding Style & Naming Conventions
 
