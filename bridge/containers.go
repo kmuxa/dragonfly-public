@@ -31,7 +31,10 @@ import (
 const (
 	controlLabel = "svc.control" // false: hidden; protect: no buttons; true: listed even when stopped
 	urlLabel     = "svc.url"     // its web page
-	checkLabel   = "svc.check"   // optional: the manifest ids a container serves
+	// On an app's main container, such as "12h": the whole app stops by itself
+	// once it has run that long, so what you start for a while doesn't stay on.
+	stopAfterLabel = "svc.stop-after"
+	checkLabel     = "svc.check" // optional: the manifest ids a container serves
 	// Docker 25+ (API 1.44) is the oldest engine Docker 29 still accepts.
 	dockerAPIVersion = "/v1.44"
 	statsTTL         = 15 * time.Second
@@ -343,6 +346,7 @@ func (d *dockerClient) diskUsage(ctx context.Context) (diskUsage, error) {
 type stoppedMark struct {
 	At     time.Time `json:"at"`
 	Checks []string  `json:"checks"`
+	Timed  bool      `json:"timed,omitempty"` // stopped by svc.stop-after
 }
 
 type stoppedState struct {
@@ -399,6 +403,23 @@ func (s *stoppedState) mark(name string, checks []string, at time.Time) error {
 		m[name] = stoppedMark{At: at, Checks: checks}
 		return true
 	})
+}
+
+// timed notes that svc.stop-after stopped these, not you.
+func (s *stoppedState) timed(names []string) {
+	err := s.update(func(m map[string]stoppedMark) bool {
+		changed := false
+		for _, name := range names {
+			if mark, ok := m[name]; ok && !mark.Timed {
+				mark.Timed, changed = true, true
+				m[name] = mark
+			}
+		}
+		return changed
+	})
+	if err != nil {
+		log.Printf("container control: %v", err)
+	}
 }
 
 func (s *stoppedState) clear(name string) error {
@@ -718,6 +739,8 @@ type containerRow struct {
 	Running      bool       `json:"running"`
 	Protected    bool       `json:"protected"` // shown without buttons
 	StoppedByYou bool       `json:"stoppedByYou"`
+	StopAfter    string     `json:"stopAfter,omitempty"` // svc.stop-after, when it is valid
+	TimedOut     bool       `json:"timedOut,omitempty"`  // stopped by it
 	URL          string     `json:"url,omitempty"`
 	LogsURL      string     `json:"logsUrl,omitempty"`
 	Measured     bool       `json:"measured"`
@@ -774,15 +797,15 @@ func (c *containerControl) snapshot(ctx context.Context) (containersResponse, er
 	cold := false
 	now := time.Now()
 	c.mu.Lock()
+	// Only the first view after a start waits for figures. A container that just
+	// started shows its own as soon as they are there, without holding up the rest.
+	cold = len(c.samples) == 0
 	for _, ct := range list {
 		if !isRunning(ct.State) {
 			continue
 		}
 		running = append(running, ct.ID)
 		s, ok := c.samples[ct.ID]
-		if !ok {
-			cold = true
-		}
 		if !ok || now.Sub(s.at) > statsTTL {
 			stale = append(stale, ct.ID)
 		}
@@ -821,8 +844,15 @@ func (c *containerControl) snapshot(ctx context.Context) (containersResponse, er
 		name := ct.name()
 		row := containerRow{Name: name, Image: ct.Image, State: ct.State, Status: ct.Status, Running: isRunning(ct.State),
 			Protected: c.protected(ct.ID, name, ct.Image, ct.Labels), URL: appURL(name, ct.Labels, manifests), Digest: imageDigest(ct)}
-		_, row.StoppedByYou = marks[name]
-		row.StoppedByYou = row.StoppedByYou && !row.Running
+		mark, marked := marks[name]
+		row.StoppedByYou = marked && !mark.Timed && !row.Running
+		row.TimedOut = marked && mark.Timed && !row.Running
+		if after := stopAfter(ct.Labels); after > 0 && !row.Protected {
+			row.StopAfter = strings.TrimSuffix(after.Truncate(time.Minute).String(), "0s") // 1h30m
+			if after%time.Hour == 0 {
+				row.StopAfter = fmt.Sprintf("%dh", after/time.Hour)
+			}
+		}
 		if dozzle != "" && len(ct.ID) >= 12 {
 			row.LogsURL = dozzle + "/container/" + ct.ID[:12]
 		}
@@ -902,12 +932,67 @@ func (c *containerControl) reconcile(list []dockerContainer) {
 func (c *containerControl) watch(every time.Duration) {
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		if list, err := c.docker.list(ctx); err == nil {
-			c.reconcile(list)
-		}
+		list, err := c.docker.list(ctx)
 		cancel()
+		if err == nil {
+			c.reconcile(list)
+			c.stopOverdue(context.Background(), list)
+		}
 		time.Sleep(every)
 	}
+}
+
+// stopAfter reads svc.stop-after; 0: none, or not a length of time.
+func stopAfter(labels map[string]string) time.Duration {
+	d, err := time.ParseDuration(strings.TrimSpace(labels[stopAfterLabel]))
+	if err != nil || d < time.Minute {
+		return 0
+	}
+	return d
+}
+
+// stopOverdue stops every app that has run longer than its svc.stop-after. It
+// goes through the same checks and marks as the Stop button, so nothing alerts.
+func (c *containerControl) stopOverdue(ctx context.Context, list []dockerContainer) {
+	for _, ct := range list {
+		after, name := stopAfter(ct.Labels), ct.name()
+		if after == 0 || ct.State != "running" || c.protected(ct.ID, name, ct.Image, ct.Labels) {
+			continue
+		}
+		inspectCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		info, err := c.docker.inspect(inspectCtx, ct.ID)
+		cancel()
+		if err != nil || info.State.StartedAt.IsZero() || time.Since(info.State.StartedAt) < after {
+			continue
+		}
+		if names, err := c.stopWhole(ctx, name); err != nil {
+			log.Printf("container control: %s has run longer than %s, but couldn't be stopped: %v", name, after, err)
+		} else {
+			c.state.timed(names)
+			log.Printf("container control: stopped %s after %s (%s)", strings.Join(names, ", "), after, stopAfterLabel)
+		}
+	}
+}
+
+// stopWhole stops the app a container is the main one of, or else only the
+// container, and returns the names of what it stopped.
+func (c *containerControl) stopWhole(ctx context.Context, name string) ([]string, error) {
+	names := []string{name}
+	if snap := currentServer(); snap != nil {
+		for _, app := range groupApps(snap.Services) {
+			if main := snap.Services[app.Main]; main.Container == name {
+				for _, i := range app.Parts {
+					if part := snap.Services[i].Container; part != "" && isRunning(snap.Containers[part].State) {
+						names = append(names, part)
+					}
+				}
+				_, err := c.actApp(ctx, main.ID, "stop")
+				return names, err
+			}
+		}
+	}
+	_, err := c.act(ctx, name, "stop")
+	return names, err
 }
 
 var (

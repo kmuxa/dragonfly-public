@@ -129,7 +129,7 @@ func nextEvent(at time.Time) string {
 	if len(urls) == 0 {
 		return ""
 	}
-	events, err := load("mine", urls)
+	events, _, err := load("mine", urls, 0)
 	if err != nil {
 		return ""
 	}
@@ -260,6 +260,19 @@ func statePill(c *rowControl) pill {
 	return pill{Tone: "bad", Text: "Stopped"}
 }
 
+// servicePill is statePill, knowing whether it may be off: an app that needn't
+// run all the time (no alerts) is off, not down, and so are its parts with it.
+func servicePill(c *rowControl, mayBeOff bool) pill {
+	switch p := statePill(c); {
+	case c.TimedOut:
+		return pill{Tone: "idle", Text: "Off", Title: "Stopped by itself after " + orDefault(c.StopAfter, "its time") + " (svc.stop-after)"}
+	case !c.Running && !c.StoppedByYou && mayBeOff && (p.Text == "Stopped" || p.Text == "Created"):
+		return pill{Tone: "idle", Text: "Off", Title: "Runs only while you need it"}
+	default:
+		return p
+	}
+}
+
 func failing(state string) bool { return state == "major" || state == "down" }
 
 func rowActions(d deploymentStatus, target, metrics string) actionSet {
@@ -308,6 +321,7 @@ type appsView struct {
 	Groups                []cardGroup
 	Disk                  *diskUsage
 	DiskAgo               string
+	Refreshing            bool // newer figures are on their way: the page asks again soon
 }
 type cardGroup struct {
 	Label string
@@ -325,6 +339,9 @@ func devView(resp devResponse, snap *serverSnapshot, checks []gatusStatus) appsV
 	rows := map[string]deploymentStatus{}
 	for _, d := range resp.Environment.Services {
 		rows[d.Name] = d
+		if c := d.Control; c != nil && c.Kind == "container" && c.Running && !c.Measured {
+			v.Refreshing = true
+		}
 	}
 	var services []serverService
 	if snap != nil {
@@ -461,7 +478,7 @@ func appCard(members []deploymentStatus, resp devResponse, snap *serverSnapshot,
 	c := main.Control
 	switch {
 	case c != nil:
-		p := statePill(c)
+		p := servicePill(c, !svc.Alert)
 		card.Pills = append(card.Pills, p)
 		card.Tone, card.State = p.Tone, strings.ToLower(p.Text)
 		if c.Protected {
@@ -505,7 +522,7 @@ func appCard(members []deploymentStatus, resp devResponse, snap *serverSnapshot,
 			part.Anchor = "df-service-others-" + m.Name
 		}
 		if p := m.Control; p != nil {
-			sp := statePill(p)
+			sp := servicePill(p, c != nil && !c.Running && !svc.Alert)
 			part.Tone, part.State = sp.Tone, sp.Text
 			if p.Measured {
 				part.CPU, part.RAM = fmt.Sprintf("%.1f%%", p.CPUPercent), formatBytes(int64(p.MemUsed))
@@ -557,6 +574,9 @@ func appCard(members []deploymentStatus, resp devResponse, snap *serverSnapshot,
 	}
 	if c != nil && c.Running && c.StartedAt != nil {
 		card.Since = "up " + longSpan(time.Since(*c.StartedAt))
+		if c.StopAfter != "" {
+			card.Since += " · stops after " + c.StopAfter
+		}
 	}
 	var fact *hostFact
 	if snap != nil && snap.Facts != nil {
@@ -812,11 +832,18 @@ func handleApps(w http.ResponseWriter, r *http.Request) {
 		writeUI(w, "apps", devView(resp, snap, gatus))
 		return
 	}
-	for _, e := range cachedDeployments() {
+	list, at, refreshing := cachedDeployments()
+	for _, e := range list {
 		if e.ID == id {
-			writeUI(w, "apps", siteView(e))
+			v := siteView(e)
+			v.Refreshing = refreshing
+			writeUI(w, "apps", v)
 			return
 		}
+	}
+	if at.IsZero() {
+		writeUI(w, "apps", appsView{Problem: "Checking your apps…", Refreshing: true})
+		return
 	}
 	writeUI(w, "apps", appsView{Problem: "Nothing is listed here yet. See docs/monitoring.md."})
 }
@@ -835,8 +862,10 @@ type platformGroup struct {
 	Tiles []platformView
 }
 type platformsView struct {
-	Chips  []chip
-	Groups []platformGroup
+	Chips      []chip
+	Groups     []platformGroup
+	Refreshing bool // newer measurements are on their way: the page asks again soon
+	Waiting    bool // nothing has been measured yet
 }
 
 func providerIcon(name string) string {
@@ -886,6 +915,8 @@ func platforms(services []serviceStatus) platformsView {
 }
 
 func handlePlatforms(w http.ResponseWriter, _ *http.Request) {
-	services, _ := selectedStatus()
-	writeUI(w, "platforms", platforms(services))
+	services, at, refreshing := selectedStatus()
+	v := platforms(services)
+	v.Refreshing, v.Waiting = refreshing, at.IsZero()
+	writeUI(w, "platforms", v)
 }

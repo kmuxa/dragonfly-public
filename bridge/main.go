@@ -22,7 +22,11 @@ import (
 	"github.com/apognu/gocal"
 )
 
-const cacheTTL = 10 * time.Minute
+const (
+	cacheTTL = 10 * time.Minute
+	// How long Home waits for a calendar's first copy. Glance gives up at five seconds.
+	calendarWait = 4 * time.Second
+)
 
 type event struct {
 	Title    string    `json:"title"`
@@ -33,8 +37,7 @@ type event struct {
 	URL      string    `json:"url,omitempty"`
 }
 
-type cached struct {
-	at     time.Time
+type calendar struct {
 	events []event
 	err    error
 }
@@ -44,7 +47,7 @@ var (
 	// An ICS link is private: the address itself is your sign-in.
 	client = &http.Client{Timeout: 15 * time.Second, Transport: newGuard(nil, true)}
 	mu     sync.Mutex
-	cache  = map[string]cached{}
+	cache  = map[string]*lastGood[calendar]{}
 )
 
 func main() {
@@ -141,9 +144,13 @@ func handleEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	all, err := load(name, urls)
+	all, ready, err := load(name, urls, calendarWait)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+		return
+	}
+	if !ready {
+		writeJSON(w, http.StatusOK, map[string]any{"events": []event{}, "notice": "Loading the calendar…"})
 		return
 	}
 
@@ -161,32 +168,35 @@ func handleEvents(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"events": out})
 }
 
-// load returns the merged, sorted events of a feed, refetching at most every cacheTTL.
-func load(name string, urls []string) ([]event, error) {
+// load returns the merged, sorted events of a feed, refetching at most every
+// cacheTTL, behind the answer. ready is false when the first copy hasn't
+// arrived within first. A failure is kept too, not asked again at once.
+func load(name string, urls []string, first time.Duration) (events []event, ready bool, err error) {
 	mu.Lock()
-	c, ok := cache[name]
-	mu.Unlock()
-	if ok && time.Since(c.at) < cacheTTL {
-		return c.events, c.err // a failure is kept too, not asked again at once
+	c := cache[name]
+	if c == nil {
+		c = &lastGood[calendar]{}
+		cache[name] = c
 	}
+	mu.Unlock()
+	last, at, _ := c.get(cacheTTL, first, 0, func() calendar {
+		events, err := fetchAll(urls)
+		return calendar{events, err}
+	})
+	return last.events, !at.IsZero(), last.err
+}
 
+func fetchAll(urls []string) ([]event, error) {
 	start, end := now().AddDate(0, 0, -1), now().AddDate(0, 6, 0)
 	var events []event
 	for _, u := range urls {
 		evs, err := fetch(u, start, end)
 		if err != nil {
-			mu.Lock()
-			cache[name] = cached{at: time.Now(), err: err}
-			mu.Unlock()
 			return nil, err
 		}
 		events = append(events, evs...)
 	}
 	sort.Slice(events, func(i, j int) bool { return events[i].Start.Before(events[j].Start) })
-
-	mu.Lock()
-	cache[name] = cached{at: time.Now(), events: events}
-	mu.Unlock()
 	return events, nil
 }
 

@@ -116,8 +116,8 @@ it changes.
 
 Only services meant to run all the time alert: containers with restart policy `always` or
 `unless-stopped`, and native services with a unit or a health URL. A container started only when
-needed (restart policy `no`) is listed; while it runs it is checked without alerts, and once it
-stops it shows **Stopped** with no check. Override either way with the `svc.alert` label or a
+needed (restart policy `no` or `on-failure`) is listed; while it runs it is checked without alerts, and once
+its app stops it shows **Off** with no check. Override either way with the `svc.alert` label or a
 manifest's `alert`. Alerts go to `SERVER_ALERT_TYPE` (default `telegram`), a comma-separated list
 such as `telegram,slack`, with failure threshold 3, success threshold 2, and send on resolved. Live
 and Staging alert through `GATUS_ALERT_TYPE` (default `slack`); a blank value turns them off.
@@ -163,7 +163,8 @@ skipped; `./install.sh --status` lists them.
 
 Unknown keys are ignored, so installers can add their own. A manifest matches a container when its
 `container`, or its `id`, equals the container's name, Compose service or `svc.check` label; the two
-then share one card.
+then share one card. A `container` that names a whole Compose project instead describes its main container
+(its `web`, `app`, `frontend`, `server` or `api` service).
 
 ### Figures of your own
 
@@ -223,8 +224,24 @@ Nothing needs a label. These are optional, on a service's Compose definition:
 | `svc.alert=true\|false` | alert, or not, whatever its restart policy |
 | `svc.group=…` | a heading of its own in Dev |
 | `svc.name=…`, `svc.icon=…` | its name and icon on the card |
+| `svc.app=…` | on an app's main container: the name of the whole app, when `svc.name` names only that part (Web, API) |
+| `svc.stop-after=12h` | on an app's main container: the whole app stops by itself after running this long (from `1m`; hours and minutes, such as `1h30m`) |
 | `svc.parent=<id>` | the service it belongs to, whose card then shows it |
 | `svc.check=<id>[,<id>…]` | the manifest ids it serves, so stopping it pauses their checks too |
+
+### Apps you only need now and then
+
+Stopping an app on its card ends its processes, so its memory, CPU and swap are free at once; its volumes and
+settings stay, and Start brings it back. For an app under development, say so in its Compose file, and it
+doesn't stay on by accident:
+
+```yaml
+services:
+  web:
+    restart: on-failure # not started again after a reboot, and no alert while it is off
+    labels:
+      svc.stop-after: 12h # stops the whole app by itself
+```
 
 ## Your own checks
 

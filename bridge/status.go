@@ -32,13 +32,16 @@ type serviceStatus struct {
 	Reason            string     `json:"reason,omitempty"` // why a check of yours failed, in a few words
 }
 
-const statusCacheTTL = 5 * time.Minute
-
-var (
-	statusMu    sync.Mutex
-	statusAt    time.Time
-	statusCache []serviceStatus
+const (
+	statusCacheTTL = 5 * time.Minute
+	// How long a page waits for something never measured before: it then says it
+	// is checking, and asks again by itself (monitoring.js).
+	pageWait = time.Second
+	// How long a Gatus check of one provider waits for a fresh measurement.
+	checkWait = 30 * time.Second
 )
+
+var statusBoard lastGood[[]serviceStatus]
 
 // The internal Gatus route and dashboard share one snapshot, including providers
 // omitted by STATUS_BOARD. News-only entries are never probed.
@@ -68,16 +71,16 @@ func providerNames() []string {
 	}
 	return out
 }
-func statusSnapshot() []serviceStatus {
-	if statusAt.IsZero() || time.Since(statusAt) >= statusCacheTTL {
-		statusCache = probeAll(providerNames())
-		statusAt = time.Now()
-	}
-	out := append([]serviceStatus{}, statusCache...)
+
+// statusSnapshot is every provider as last measured. An older one than
+// statusCacheTTL is measured again behind the answer, or waited for up to after.
+func statusSnapshot(after time.Duration) ([]serviceStatus, time.Time, bool) {
+	last, at, refreshing := statusBoard.get(statusCacheTTL, max(pageWait, after), after, func() []serviceStatus { return probeAll(providerNames()) })
+	out := append([]serviceStatus{}, last...)
 	for i := range out {
 		out[i].Fresh = measurementFresh(out[i].MeasuredAt, statusCacheTTL)
 	}
-	return out
+	return out, at, refreshing
 }
 func measurementFresh(at *time.Time, ttl time.Duration) bool {
 	return at != nil && !at.IsZero() && time.Since(*at) < ttl && time.Until(*at) < time.Minute
@@ -95,15 +98,14 @@ func sortProviders(list []serviceStatus) {
 	})
 }
 func handleStatus(w http.ResponseWriter, _ *http.Request) {
-	selected, at := selectedStatus()
+	selected, at, _ := selectedStatus()
 	writeJSON(w, http.StatusOK, map[string]any{"services": selected, "cachedAt": at, "cacheSeconds": 300})
 }
 
-// selectedStatus is what Platforms shows, in its order, and when it was measured.
-func selectedStatus() ([]serviceStatus, time.Time) {
-	statusMu.Lock()
-	defer statusMu.Unlock()
-	all := statusSnapshot()
+// selectedStatus is what Platforms shows, in its order, when it was measured,
+// and whether a newer measurement is on its way.
+func selectedStatus() ([]serviceStatus, time.Time, bool) {
+	all, at, refreshing := statusSnapshot(0)
 	selected := all
 	if raw, set := os.LookupEnv("STATUS_BOARD"); set {
 		selected = []serviceStatus{}
@@ -117,7 +119,7 @@ func selectedStatus() ([]serviceStatus, time.Time) {
 		}
 	}
 	sortProviders(selected)
-	return selected, statusAt
+	return selected, at, refreshing
 }
 func handleProviderStatus(w http.ResponseWriter, r *http.Request) {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -137,9 +139,8 @@ func handleProviderStatus(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	statusMu.Lock()
-	defer statusMu.Unlock()
-	for _, s := range statusSnapshot() {
+	all, _, _ := statusSnapshot(checkWait)
+	for _, s := range all {
 		if s.Name == id {
 			writeJSON(w, http.StatusOK, s)
 			return

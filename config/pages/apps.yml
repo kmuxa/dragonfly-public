@@ -17,13 +17,13 @@
           widgets:
             - type: extension
               title: Live
-              cache: 1m
+              cache: 1s # the bridge remembers and refreshes behind the page
               url: http://127.0.0.1:7801/ui/apps?env=live
               allow-potentially-dangerous-html: true
 
             - type: extension
               title: Staging
-              cache: 1m
+              cache: 1s # the bridge remembers and refreshes behind the page
               url: http://127.0.0.1:7801/ui/apps?env=staging
               allow-potentially-dangerous-html: true
 

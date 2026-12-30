@@ -168,8 +168,8 @@ func TestDeploymentCache(t *testing.T) {
 	t.Setenv("GATUS_API_URL", srv.URL)
 	old := monitoring
 	monitoring = monitoringConfig{Environments: []environmentConfig{{ID: "live"}}}
-	t.Cleanup(func() { monitoring = old; deploymentAt = time.Time{} })
-	deploymentAt = time.Time{}
+	t.Cleanup(func() { monitoring = old; deploymentBoard.set(nil, time.Time{}) })
+	deploymentBoard.set(nil, time.Time{})
 	for i := 0; i < 2; i++ {
 		rec := httptest.NewRecorder()
 		handleDeployments(rec, httptest.NewRequest("GET", "/deployments", nil))
@@ -180,8 +180,9 @@ func TestDeploymentCache(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatal("cache not reused")
 	}
-	deploymentAt = time.Now().Add(-deploymentCacheTTL)
+	deploymentBoard.expire(deploymentCacheTTL)
 	handleDeployments(httptest.NewRecorder(), httptest.NewRequest("GET", "/deployments", nil))
+	deploymentBoard.settle()
 	if calls.Load() != 2 {
 		t.Fatal("cache did not expire")
 	}

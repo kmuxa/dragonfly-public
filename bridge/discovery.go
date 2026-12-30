@@ -44,6 +44,7 @@ const (
 	parentLabel = "svc.parent" // the id of the service it belongs to, whose card shows it
 	iconLabel   = "svc.icon"   // si:, di:, sh: or mdi: name, or a URL
 	nameLabel   = "svc.name"   // how it is written on its card
+	appLabel    = "svc.app"    // on an app's main container: how the app is written, when svc.name names only that part
 )
 
 var (
@@ -202,6 +203,7 @@ type serverService struct {
 
 	// For its card (apps.go).
 	Name, Parent, Version string
+	App                   string   // the whole app's name, on its main container
 	Project, Compose      string   // Compose project and service
 	DependsOn             []string // Compose services it starts after
 	Image, ImageID        string
@@ -251,6 +253,7 @@ func internetCheck() *dnsCheck {
 func buildServer(containers []discoveredContainer, manifests []serviceManifest, stopped map[string]bool, dns *dnsCheck) []serverService {
 	group := serverName()
 	used := map[int]bool{} // manifests already matched to a container
+	projects := projectManifests(containers, manifests)
 	var rows []serverService
 	for _, c := range containers {
 		name := c.name()
@@ -260,7 +263,7 @@ func buildServer(containers []discoveredContainer, manifests []serviceManifest, 
 			if used[i] {
 				continue
 			}
-			if (m.Container != "" && (m.Container == name || m.Container == c.service())) || (m.Container == "" && containsFold(ids, m.ID)) {
+			if projects[name] == i+1 || (m.Container != "" && (m.Container == name || m.Container == c.service())) || (m.Container == "" && containsFold(ids, m.ID)) {
 				match = i
 				break
 			}
@@ -278,7 +281,7 @@ func buildServer(containers []discoveredContainer, manifests []serviceManifest, 
 		}
 		s := serverService{ID: label, Label: label, Group: group, Container: name, State: c.State, Health: c.health(), Paused: paused,
 			URL: safeURL(c.Labels[urlLabel]), HealthURL: safeURL(c.Labels[healthLabel]), Alert: c.alwaysOn(), Description: shortImage(c.Image),
-			Name: strings.TrimSpace(c.Labels[nameLabel]), Parent: strings.TrimSpace(c.Labels[parentLabel]), Icon: strings.TrimSpace(c.Labels[iconLabel]),
+			Name: strings.TrimSpace(c.Labels[nameLabel]), App: strings.TrimSpace(c.Labels[appLabel]), Parent: strings.TrimSpace(c.Labels[parentLabel]), Icon: strings.TrimSpace(c.Labels[iconLabel]),
 			Project: c.Labels["com.docker.compose.project"], Compose: c.service(), DependsOn: dependsOn(c.Labels), Image: c.Image, ImageID: c.ImageID}
 		if g := strings.TrimSpace(c.Labels[groupLabel]); g != "" {
 			s.Group = g
@@ -328,6 +331,34 @@ func buildServer(containers []discoveredContainer, manifests []serviceManifest, 
 		out = append(out, s)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return strings.ToLower(out[i].Label) < strings.ToLower(out[j].Label) })
+	return out
+}
+
+// projectManifests finds the manifests that name a whole Compose project, as an
+// installer does for an app of several containers: it describes the project's
+// main container. Values are the manifest's index plus one.
+func projectManifests(containers []discoveredContainer, manifests []serviceManifest) map[string]int {
+	out := map[string]int{}
+	for i, m := range manifests {
+		best, rank := "", 100
+		for _, c := range containers {
+			if m.Container == "" || m.Container == c.name() || m.Container == c.service() {
+				best = ""
+				break // it names one container
+			}
+			if c.Labels["com.docker.compose.project"] != m.Container || c.Labels[controlLabel] == "false" {
+				continue
+			}
+			for n, name := range mainNames {
+				if c.service() == name && n < rank {
+					best, rank = c.name(), n
+				}
+			}
+		}
+		if best != "" && out[best] == 0 {
+			out[best] = i + 1
+		}
+	}
 	return out
 }
 

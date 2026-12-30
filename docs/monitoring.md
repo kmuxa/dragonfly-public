@@ -142,7 +142,8 @@ rewritten only when its content changes, and Gatus reloads its config directory 
 Checks alert through `SERVER_ALERT_TYPE` (default `telegram`), but only for services that are meant
 to run all the time: containers with restart policy `always` or `unless-stopped`, and manifests with a
 unit or a health URL. `svc.alert` (label) and `alert` (manifest) override this. A stopped container
-that isn't meant to run all the time is shown as stopped, with no check. A container stopped from
+that isn't meant to run all the time is shown as Off, with no check. An app whose main container has
+`svc.stop-after` stops by itself after running that long, through the same path as its Stop button. A container stopped from
 the dashboard has no check until it runs again. Open uses `svc.url` or the manifest's `url`, and
 Status links to the Gatus endpoint. Checks of your own go in `GATUS_CUSTOM_DIR` (default
 `config/gatus.d`), which no generator writes.
@@ -187,7 +188,13 @@ retains Glance's password lock.
 
 Apps updates deployment content in place every minute and Platforms every five minutes while visible, skips overlapping requests,
 and resumes when a hidden tab becomes visible. Failed refreshes keep the previous measurements and
-show an explicit notice. Parts you unfolded stay unfolded. Configured entries without results say
+show an explicit notice. No page waits for a slow source: the bridge answers with its last measurements and
+measures again behind the answer (`bridge/lastgood.go`), sharing one refresh between everyone who asks; the page
+then marks itself `data-df-refreshing` and asks again within seconds. Nothing is measured unless a page or a check
+asks, so this makes no extra requests. Home and any page of your own work the same way in the gateway
+(`bridge/pagecopy.go`): the last copy Glance made is shown at once, to signed-in readers only, and
+`home-refresh.js` swaps in the widgets that changed. Copies are kept in memory, so the first view after a
+restart waits for the feeds once. The gateway also compresses pages, scripts and styles. Parts you unfolded stay unfolded. Configured entries without results say
 Waiting for the first check, and old results say Stale.
 The bridge draws Home's first row, the Apps cards and the Platforms tiles (`bridge/ui/`, served to Glance
 from `/ui/` on the private port and escaped by Go's `html/template`). It reads the machine's CPU, memory,

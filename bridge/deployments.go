@@ -70,26 +70,17 @@ type gatusStatus struct {
 	Results []gatusResult `json:"results"`
 }
 
-var deploymentMu sync.Mutex
-var deploymentAt time.Time
-var deploymentCache []deploymentEnvironment
+var deploymentBoard lastGood[[]deploymentEnvironment]
 
 func handleDeployments(w http.ResponseWriter, _ *http.Request) {
-	list := cachedDeployments()
-	deploymentMu.Lock()
-	defer deploymentMu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{"environments": list, "cachedAt": deploymentAt, "cacheSeconds": 60})
+	list, at, _ := cachedDeployments()
+	writeJSON(w, http.StatusOK, map[string]any{"environments": list, "cachedAt": at, "cacheSeconds": 60})
 }
 
-func cachedDeployments() []deploymentEnvironment {
-	deploymentMu.Lock()
-	defer deploymentMu.Unlock()
-	if deploymentAt.IsZero() || time.Since(deploymentAt) >= deploymentCacheTTL {
-		deploymentCache = loadDeployments()
-		deploymentAt = time.Now()
-	}
-	return deploymentCache
+func cachedDeployments() ([]deploymentEnvironment, time.Time, bool) {
+	return deploymentBoard.get(deploymentCacheTTL, pageWait, 0, loadDeployments)
 }
+
 func loadDeployments() []deploymentEnvironment {
 	var gatus []gatusStatus
 	// Failure leaves every unmeasured parent explicitly unknown.

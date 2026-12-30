@@ -26,7 +26,7 @@
         - type: custom-api
           title: My events
           title-url: ${SVC_GCAL_URL}
-          cache: 10m
+          cache: 1s # the bridge asks the calendar every 10 minutes
           url: http://127.0.0.1:7801/events/mine?days=30&limit=12
           template: &events-template |
             {{ if .JSON.Exists "notice" }}
@@ -369,7 +369,7 @@
 
         - type: custom-api
           title: Upcoming events
-          cache: 30m
+          cache: 1s
           url: http://127.0.0.1:7801/events/public?days=60&limit=12
           template: *events-template
 

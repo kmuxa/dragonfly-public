@@ -111,6 +111,75 @@
     } finally { refreshing = false; }
   }
 
+  // The gateway shows Home's last copy at once (data-df-copy) while Glance makes a
+  // new one. Fetch that one, and replace only the widgets whose content changed.
+  const drawnByGlance = ["calendar", "to-do", "clock", "search", "group", "split-column", "bookmarks", "html"];
+  const kind = (widget) => [...widget.classList].find((name) => name.startsWith("widget-type-"))?.slice(12) || "";
+  const leaves = (root) => [...root.querySelectorAll(".widget")].filter((widget) => !drawnByGlance.includes(kind(widget)));
+
+  function said(widget) {
+    const copy = widget.cloneNode(true);
+    copy.querySelectorAll("[data-dynamic-relative-time], .expand-toggle-button, .df-home-refresh-status").forEach((node) => node.remove());
+    return copy.textContent.replace(/\s+/g, "") + [...copy.querySelectorAll("a[href]")].map((a) => a.getAttribute("href")).join(" ");
+  }
+
+  function relativeTimes(root) {
+    root.querySelectorAll("[data-dynamic-relative-time]").forEach((node) => {
+      const seconds = Math.max(60, Math.abs(Date.now() / 1000 - Number(node.dataset.dynamicRelativeTime)));
+      const [size, unit] = [[31_536_000, "y"], [2_626_560, "mo"], [86_400, "d"], [3_600, "h"], [60, "m"]].find(([size]) => seconds >= size);
+      node.textContent = `${Number(node.dataset.dynamicRelativeTime) * 1000 > Date.now() ? "in " : ""}${Math.floor(seconds / size)}${unit}`;
+    });
+  }
+
+  function carousels(root) {
+    root.querySelectorAll(".carousel-container").forEach((carousel) => {
+      const items = carousel.querySelector(".carousel-items-container");
+      const edges = () => {
+        carousel.classList.toggle("show-left-cutoff", items.scrollLeft > 0);
+        carousel.classList.toggle("show-right-cutoff", Math.ceil(items.scrollLeft) + items.clientWidth < items.scrollWidth);
+      };
+      items.addEventListener("scroll", edges, { passive: true });
+      edges();
+    });
+  }
+
+  async function replaceCopy() {
+    const mark = document.querySelector("[data-df-copy]");
+    if (!mark) return;
+    const note = element("span", "df-updating", " · updating…");
+    note.setAttribute("role", "status");
+    document.querySelector("[data-df-hero] .df-hello p")?.append(note);
+    try {
+      const response = await fetch("/api/pages/home/content/?fresh", { credentials: "same-origin", signal: AbortSignal.timeout(95_000) });
+      if (!response.ok || response.redirected) throw new Error("Update unavailable");
+      const content = new DOMParser().parseFromString(await response.text(), "text/html");
+      const current = leaves(document), next = leaves(content);
+      if (!next.length || next.length !== current.length || next.some((widget, i) => kind(widget) !== kind(current[i]))) throw new Error("Incomplete update");
+      const above = document.elementFromPoint(innerWidth / 2, innerHeight / 3), before = above?.getBoundingClientRect().top;
+      note.remove();
+      current.forEach((widget, i) => {
+        if (said(widget) === said(next[i])) return;
+        // One you are in the middle of keeps its content until the next visit.
+        if (widget.contains(document.activeElement) && document.activeElement !== document.body) return;
+        const expanded = !!widget.querySelector(".container-expanded");
+        next[i].querySelectorAll("img[loading=lazy]").forEach((image) => image.classList.add("loaded", "finished-transition"));
+        relativeTimes(next[i]);
+        widget.replaceChildren(...next[i].childNodes);
+        setupLists(widget, expanded);
+        carousels(widget);
+      });
+      mark.remove();
+      // Content above what you are reading may have grown: keep your place.
+      if (scrollY > 0 && above?.isConnected) scrollBy(0, above.getBoundingClientRect().top - before);
+      tick();
+      document.dispatchEvent(new Event("df:home-refreshed"));
+    } catch {
+      note.textContent = ` · couldn't update, this is from ${new Date(mark.dataset.dfCopy).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+      if (!note.isConnected) document.querySelector("[data-df-hero] .df-hello p")?.append(note);
+    }
+  }
+  setInterval(() => relativeTimes(document), 60_000);
+
   // The greeting and the clocks follow the time where you are, without a request.
   function tick() {
     const now = new Date(), hour = now.getHours();
@@ -131,6 +200,7 @@
     if (!document.body.classList.contains("page-columns-transitioned")) return;
     ready.disconnect();
     tick();
+    replaceCopy();
     if ([...document.querySelectorAll("[data-df-snapshot]")].some((node) => node.textContent.includes("Loading snapshot"))) {
       setTimeout(() => refresh(true), 35_000);
     }

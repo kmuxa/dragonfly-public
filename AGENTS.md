@@ -19,7 +19,7 @@ It lives in `deploy/files/dragonfly_files.py` (account states, `pace`, `report`)
 Dragonfly is a Glance dashboard behind Google authentication. `entrypoint.sh` starts oauth2-proxy, Glance, and a Go calendar bridge in one container; only the proxy is externally accessible.
 
 - `config/glance.yml`: shared settings and page includes.
-- `bridge/ui/` and `bridge/ui.go`: the HTML of Home's first row, the Apps cards and the Platforms tiles, included by Glance as extension widgets; `apps.go` groups services into apps, `stats.go` reads their figures, `history.go` and `host.go` measure, `icons.go` finds icons. Every colour on every page comes from the roles at the top of `assets/dragonfly.css`.
+- `bridge/ui/` and `bridge/ui.go`: the HTML of Home's first row, the Apps cards and the Platforms tiles, included by Glance as extension widgets; `apps.go` groups services into apps, `stats.go` reads their figures, `history.go` and `host.go` measure, `icons.go` finds icons. `lastgood.go` and `pagecopy.go` answer from memory and refresh behind the answer: a page must never wait for an outside service. Every colour on every page comes from the roles at the top of `assets/dragonfly.css`.
 - `config/pages/`: Home, Apps (`apps`), Platforms (`platforms`) and Files (`storage`, since `/files/` is the file manager; `entrypoint.sh` leaves it out when Files is off) YAML layouts. Apps shows Live, Staging and Dev as tabs; Dev cards carry container and native-service controls.
 - `assets/`: dashboard CSS, branding images, and icons.
 - `bridge/`: independent Go module converting ICS feeds into JSON; calendar, provider, news, deployment, server-discovery, and container-control tests live in `*_test.go`, with fixtures in `testdata/`.

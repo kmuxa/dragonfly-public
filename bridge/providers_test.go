@@ -123,7 +123,7 @@ func TestAdaptersUnavailable(t *testing.T) {
 func TestSharedProviderSourceAndCache(t *testing.T) {
 	old := monitoring
 	monitoring = monitoringConfig{Providers: []providerConfig{{ID: "FIREBASE", Adapter: "firebase"}, {ID: "FCM", Adapter: "firebase", Product: "fcm"}}}
-	t.Cleanup(func() { monitoring = old; statusAt = time.Time{}; statusCache = nil })
+	t.Cleanup(func() { monitoring = old; statusBoard.set(nil, time.Time{}) })
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -134,7 +134,7 @@ func TestSharedProviderSourceAndCache(t *testing.T) {
 	t.Setenv("SVC_FCM_STATUS_URL", server.URL+"/cloud-messaging/")
 	// The internal endpoint must work even when the dashboard omits this provider.
 	t.Setenv("STATUS_BOARD", "FIREBASE")
-	statusAt = time.Time{}
+	statusBoard.set(nil, time.Time{})
 	for i := 0; i < 2; i++ {
 		rec := httptest.NewRecorder()
 		handleStatus(rec, httptest.NewRequest("GET", "/status", nil))
@@ -156,13 +156,14 @@ func TestSharedProviderSourceAndCache(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatalf("shared source fetched %d times", calls.Load())
 	}
-	statusAt = time.Now().Add(-statusCacheTTL)
+	statusBoard.expire(statusCacheTTL)
 	handleStatus(httptest.NewRecorder(), httptest.NewRequest("GET", "/status", nil))
+	statusBoard.settle()
 	if calls.Load() != 2 {
 		t.Fatal("cache did not refresh")
 	}
 	stale := time.Now().Add(-statusCacheTTL - time.Second)
-	statusCache[1].MeasuredAt = &stale
+	statusBoard.value[1].MeasuredAt = &stale
 	req := httptest.NewRequest("GET", "/status/providers/FCM", nil)
 	req.RemoteAddr = "[::1]:1234"
 	rec := httptest.NewRecorder()

@@ -40,7 +40,7 @@ func TestStatusBoard(t *testing.T) {
 	t.Setenv("SVC_HUND_STATUS_URL", srv.URL+"/hund")
 	t.Setenv("SVC_PLAIN_URL", srv.URL+"/plain")
 	t.Setenv("SVC_BROKEN_STATUS_URL", srv.URL+"/broken")
-	statusAt = statusAt.AddDate(-1, 0, 0) // bust cache
+	statusBoard.set(nil, time.Time{})
 
 	rec := httptest.NewRecorder()
 	handleStatus(rec, httptest.NewRequest(http.MethodGet, "/status", nil))
@@ -130,16 +130,17 @@ func TestProviderCacheAndReachability(t *testing.T) {
 	defer srv.Close()
 	t.Setenv("STATUS_BOARD", "TEST")
 	t.Setenv("SVC_TEST_STATUS_API", srv.URL)
-	statusAt = time.Time{}
-	t.Cleanup(func() { statusAt = time.Time{} })
+	statusBoard.set(nil, time.Time{})
+	t.Cleanup(func() { statusBoard.set(nil, time.Time{}) })
 	for i := 0; i < 2; i++ {
 		handleStatus(httptest.NewRecorder(), httptest.NewRequest("GET", "/status", nil))
 	}
 	if calls.Load() != 1 {
 		t.Fatal("provider cache not reused")
 	}
-	statusAt = time.Now().Add(-statusCacheTTL)
+	statusBoard.expire(statusCacheTTL)
 	handleStatus(httptest.NewRecorder(), httptest.NewRequest("GET", "/status", nil))
+	statusBoard.settle()
 	if calls.Load() != 2 {
 		t.Fatal("provider cache did not expire")
 	}
@@ -193,12 +194,12 @@ func TestNewsOnlyProvidersExcludedFromStatus(t *testing.T) {
 	}
 	t.Setenv("STATUS_BOARD", "")
 	os.Unsetenv("STATUS_BOARD")
-	t.Cleanup(func() { statusAt = time.Time{} })
+	t.Cleanup(func() { statusBoard.set(nil, time.Time{}) })
 	for _, selection := range []string{"", "WISE,GMAIL,gmail"} {
 		if selection != "" {
 			t.Setenv("STATUS_BOARD", selection)
 		}
-		statusAt = time.Time{}
+		statusBoard.set(nil, time.Time{})
 		rec := httptest.NewRecorder()
 		handleStatus(rec, httptest.NewRequest("GET", "/status", nil))
 		var body struct{ Services []serviceStatus }
