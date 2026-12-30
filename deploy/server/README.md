@@ -304,8 +304,8 @@ port or a reverse proxy, since anyone who reaches Dozzle directly can claim to b
 `./install.sh --files` adds phone backup and a file manager for all your cloud accounts: two
 containers in this Compose project (profile `files`), **files-sync** (rclone) and
 **files-browser** (OpenList). The file manager is served at `<PUBLIC_URL>/files/` behind the same
-Google login and dashboard password, and its status is the **Files** panel at the top of Apps ›
-Dev. Like Dozzle, the file manager has no published port: it sits on the internal `files`
+Google login and dashboard password, and the **Files** page
+(`/storage`) shows and controls syncing. Like Dozzle, the file manager has no published port: it sits on the internal `files`
 network with Dragonfly and files-sync only, and Dragonfly signs each request in as its admin.
 
 | File | Settings |

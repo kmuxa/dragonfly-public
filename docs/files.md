@@ -5,11 +5,13 @@ An optional part of Dragonfly on a server of your own. Turn it on with `./instal
 - **Phone backup over Wi‑Fi.** Your Android phone uploads the camera's photos and videos, plus
   anything you choose to keep, to free cloud accounts, and nothing from social media or downloads.
   It runs every hour while on Wi‑Fi and removes files from the phone only once they are safe.
-- **Two copies.** Your accounts form two groups. Group A, *the library*, is where the phone
-  uploads. Group B, *the mirror*, gets a copy of the library every night.
+- **Two copies.** Your accounts form two groups. Group A, *the library*, is what you use and
+  arrange. Group B, *the mirror*, holds a second copy, kept up soon after changes and every night.
+- **A Files page.** See what is syncing, from where to where and how far it is, what the next sync
+  will do and when. Sync now, pause, resume or stop, there or from Telegram.
 - **Keep what matters.** Send things to Dragonfly's Telegram bot, or share them to Termux on the
   phone. They are filed by type and month, and a WhatsApp chat export becomes a page you can read.
-- **One file manager.** Apps › Dev › Files › *Open file manager* shows every account in one tree,
+- **One file manager.** Files › *Open file manager* shows every account in one tree,
   with search, previews and video streaming, behind your Google login.
 - **Accounts kept alive.** Once a month every account is signed in to, a test file is written and
   read back, the mirror is compared with the library, and you get a Telegram summary with a
@@ -26,12 +28,13 @@ small disk is fine.
 2. [Choosing accounts](#choosing-accounts)
 3. [Set it up on the server](#set-it-up-on-the-server)
 4. [Set up the phone](#set-up-the-phone)
-5. [Using it](#using-it)
-6. [How it uses your accounts](#how-it-uses-your-accounts)
-7. [When files leave the phone](#when-files-leave-the-phone)
-8. [Settings](#settings)
-9. [Commands](#commands)
-10. [Troubleshooting](#troubleshooting)
+5. [Syncing](#syncing)
+6. [Using it](#using-it)
+7. [How it uses your accounts](#how-it-uses-your-accounts)
+8. [When files leave the phone](#when-files-leave-the-phone)
+9. [Settings](#settings)
+10. [Commands](#commands)
+11. [Troubleshooting](#troubleshooting)
 
 ## How it fits together
 
@@ -40,7 +43,7 @@ small disk is fine.
    camera  ─┐                                         │
    /Keep   ─┴── rclone ──►  Group A: the library  ◄───┘   (Mega + Koofr, pooled into one drive)
                                   │
-                          nightly copy (files-sync)
+                 sync (files-sync), soon after changes and nightly
                                   ▼
                             Group B: the mirror           (Google Drive + pCloud + Filen)
 
@@ -62,8 +65,8 @@ Keep/_Inbox/…        new arrivals, sorted every hour
 
 Two containers join Dragonfly's Compose project (profile `files`):
 
-- **files-sync** (built from `deploy/files/`) runs rclone. It mirrors the library at night,
-  checks the accounts monthly and sorts `Keep/_Inbox` hourly. It also runs the Telegram inbox,
+- **files-sync** (built from `deploy/files/`) runs rclone. It keeps the library and the mirror in
+  step, checks the accounts monthly and sorts `Keep/_Inbox` hourly. It also runs the Telegram inbox,
   reads the phone's status, and serves every account over WebDAV to the file manager.
 - **files-browser** is OpenList at `/files`. It has no published port and sits on an internal
   network with Dragonfly and files-sync only. Dragonfly's gateway signs you in as its admin
@@ -211,9 +214,8 @@ mirror (empty the first time), sets up the file manager and builds its search in
 docker compose --project-directory ~/apps/dragonfly/deploy/server logs -f files-sync
 ```
 
-Then open **Apps › Dev**. The **Files** panel at the top shows the phone, the mirror, the accounts,
-space per group and the Keep inbox, with *Open file manager*. files-sync and files-browser also
-appear as rows with their RAM, CPU and Start/Stop/Restart buttons.
+Then open the **Files** page in the menu. files-sync and files-browser also appear under Apps › Dev
+as rows with their RAM, CPU and Start/Stop/Restart buttons.
 
 The Telegram inbox uses the bot from Dragonfly's alerts. Without one, run `./install.sh --telegram`.
 
@@ -250,14 +252,66 @@ Android only (an iPhone can't run this in the background). It takes about ten mi
 In Android's settings, set Termux's battery use to *Unrestricted*, or the hourly job may be
 delayed.
 
+For home-screen buttons (*Back up now*, *Pause backup*, *Resume backup*), install **Termux:Widget**
+from F-Droid and add its widget to the home screen.
+
+After an update of Dragonfly that changes the phone's script, run `./install.sh --files-phone` again,
+copy `dragonfly-backup.sh` to the phone and run `bash ~/dragonfly-backup.sh setup`. Older scripts
+keep working, but don't wait while Files is paused.
+
+## Syncing
+
+**The rule: the Library is the truth, and new files are welcome from either side.**
+
+| You do this | What happens at the next sync |
+|---|---|
+| Add, change, move or rename in `Library/` | The mirror follows. A moved file is moved there too, not copied again |
+| Delete in `Library/` | The mirror's copy goes to its trash for 30 days |
+| Add a file to a mirror account's `Dragonfly` folder | It's brought into the library, so it ends up in both |
+| Delete, move or edit something in a mirror | The mirror is repaired from the library. An edited copy goes to the trash first |
+| Put files elsewhere in an account | They are never touched or mirrored |
+
+**When it runs:** every night at 03:00, when you press *Sync now*, and 30 minutes after the last
+change it notices (in the file manager, from Telegram, the inbox or the phone), at most every
+3 hours. Each further change starts the 30 minutes again. A change you make on a provider's own website
+or app isn't noticed by itself: it's found by the next sync. The Files page shows when that is, and why.
+
+**The buttons,** on the Files page and under the Telegram bot's messages:
+
+- **Sync now** compares both sides, then does only what is needed.
+- **Pause** lets the files in progress finish, then holds everything automatic: syncing, sorting the
+  inbox, and the phone's uploads and removals. Choose for how long, or until you resume. The file
+  manager keeps working, so this is the time to rearrange things in peace. After three days you get a
+  reminder.
+- **Resume** carries on where it was. An account that was paused because its provider refused something
+  stays paused: that has its own button, *Carry on*, for when you've dealt with the reason.
+- **Stop** ends this sync at once. Finished files stay, the unfinished one starts over next time, and
+  the schedule goes on.
+- **Check now** says what a sync would do, and changes nothing.
+
+*Stop* on files-sync's row under Apps › Dev is different: it turns off the whole service, and the
+file manager can't reach your accounts either.
+
+**It asks first** (on the page and by Telegram) when more than 500 files would leave the mirror, when a
+library account suddenly shows none of its files, or when it finds files in the mirror from before it kept
+a record. Everything else goes on meanwhile. Moved files never count as removed.
+
+**Trash:** *Show the trash* lists what you deleted, with the days left. *Restore* puts files back in the
+library, in the folder they had in the mirror.
+
+**Activity** lists what was done, by whom and from where to where: syncs, what you change in the file
+manager, the phone, Telegram and the inbox. What you do on a provider's own website isn't in it.
+
 ## Using it
 
-**Browse and search:** Apps › Dev › Files › *Open file manager* (or `<your Dragonfly address>/files/`).
+**Browse and search:** Files › *Open file manager* (or `<your Dragonfly address>/files/`).
 
 - `Library` is your backup: the camera and Keep, merged across group A.
 - Each account's folder shows the whole account, including your existing Mega files.
-- Search (top right) finds files by name everywhere. The index is rebuilt after a nightly
-  mirror that copied something, and each photo is found once, under `Library`.
+- Search, on the Files page or in the file manager (top right), finds files and folders by name in every
+  account, not by what is in them. Several words must all be in the name. Each photo is found once, under
+  `Library`. In the file manager, it looks in the folder you're in and those below. Folders that change are
+  updated in the index, and all of it is rebuilt weekly or with *Rebuild*.
 - Click a photo for a gallery, a video to stream it, a PDF to read it. You can upload, rename and
   delete as in any file manager.
 - To show another account, such as Degoo while you move off it, add it under the file manager's
@@ -268,7 +322,7 @@ delayed.
 
 - **Telegram:** forward or send anything to your Dragonfly bot: photos, videos, files, voice
   notes, links, text. It replies with where the item went. Telegram lets bots download files up
-  to 20 MB; use the phone for bigger ones. `/status` asks the bot how the backups are doing, and `/resume` carries on after a pause.
+  to 20 MB; use the phone for bigger ones. `/status` asks the bot how it's going, `/sync` syncs now, `/pause` (`30m`, `1h`, `tonight`, `tomorrow`, or nothing for until you resume), `/resume` and `/stop` control it, and `/check` says what a sync would do.
 - **Phone share sheet:** share a file to **Termux** and choose *Edit*. It's copied to
   `/sdcard/Keep`. Share a link or text to Termux and it's saved as a note. The next backup uploads
   it, and the server files it within the hour.
@@ -293,8 +347,9 @@ keep signing in or asking after being told no, so:
   left alone for a day even if you ask.
 - **No answer at all** (network trouble, not a refusal) gets three more tries, 30 minutes, 2 hours and
   6 hours apart, then it's paused too.
-- **Few sign-ins, few requests.** One signed-in connection serves the file manager, Keep and the phone's
-  status. Free space is read once a day, before the mirror. Requests are limited to three a second,
+- **Few sign-ins, few requests.** One signed-in connection serves the file manager, syncing, Keep and the
+  phone's status, so a sync signs in to nothing. The Files page never contacts a provider to show itself.
+  Free space is read once a day, and before a sync. Requests are limited to three a second,
   sign-ins are three seconds apart, and if there are ever more than expected, everything stops and
   you're told. The phone pauses in the same way, with a notification.
 - **One account per provider, unless you say otherwise.** Of several Mega, Koofr, pCloud or Filen
@@ -311,25 +366,24 @@ Free space comes first, too:
   others in its group, and the files it holds stay in use.
 - **If the mirror can't take everything**, it copies what fits and tells you how much is missing.
   The phone doesn't upload what the library has no room for, either.
-- **While a library account is away**, its files can't be seen, so nothing is removed from the mirror
-  or the phone. If an account that holds part of the *mirror* is away, the mirror waits for it,
-  rather than copying its files twice. If an account is gone for good, take it out of `files.json`.
+- **While an account is away**, its files can't be seen, so none of them are removed or copied twice, and
+  nothing is removed from the phone. The others carry on. If it's gone for good, take it out of `files.json`.
+- **Each account is looked at by itself.** One that fails in the middle of a sync is left out of it; its
+  files never count as deleted.
 
 ## When files leave the phone
 
 A file is removed from the phone only when all of these hold:
 
 1. it was uploaded, and rclone found it in the library with the same size;
-2. a nightly mirror run finished after that, so a second copy exists (the server records this in
-   `.status/server.json`);
+2. a later sync finished with everything copied, so a second copy exists (the server records in
+   `.status/server.json` up to when that is so, and what arrives during a sync isn't counted);
 3. it is older than `KEEP_DAYS` (30);
 4. it hasn't changed since it was uploaded.
 
 The gallery forgets removed files, and they stay in the library and the mirror. Deleting
-something from the library doesn't delete the mirror's copy straight away: the nightly copy moves
-it to the mirror's `.trash/<date>/`, which is emptied after 30 days. If an unusually large number
-of files would leave the mirror at once (500 by default), the mirror run stops and alerts you
-instead.
+something from the library doesn't delete the mirror's copy straight away: the next sync moves
+it to the mirror's `.trash/<date>/`, which is emptied after 30 days (see [Syncing](#syncing)).
 
 ## Settings
 
@@ -339,13 +393,15 @@ instead.
 | Key | Default | What it does |
 |---|---|---|
 | `library` | (asked) | Group A: rclone remotes the phone backs up to |
-| `mirror` | (asked) | Group B: gets a copy of the library every night |
+| `mirror` | (asked) | Group B: holds the second copy |
 | `browse` | `[]` | Other remotes shown in the file manager only |
 | `root` | `"Dragonfly"` | The folder in each group account that holds the library |
-| `mirrorHour` | `3` | When the nightly copy starts (server's time zone, `FILES_TZ`) |
+| `mirrorHour` | `3` | When the nightly sync starts (server's time zone, `FILES_TZ`) |
+| `syncAfterMinutes` | `30` | Sync this long after the last change it notices; `0`: only at night and when you ask |
+| `syncEveryHours` | `3` | The least time between two of those |
 | `healthDays` | `30` | How often every account is checked |
 | `trashDays` | `30` | How long the mirror keeps what you deleted |
-| `maxDelete` | `500` | The mirror stops instead of deleting more files than this at once |
+| `maxDelete` | `500` | Ask you before more files than this leave the mirror at once |
 | `createPolicy` | `"mfs"` | Which group account gets a new file: most free space ([rclone union policies](https://rclone.org/union/#policy-descriptions)) |
 | `organizeMinutes` | `60` | How often `Keep/_Inbox` is sorted |
 | `maxConvertMB` | `500` | Bigger WhatsApp exports are left in the inbox rather than turned into a page |
@@ -354,7 +410,7 @@ instead.
 
 `deploy/server/.env` (set by the installer): `FILES_ENABLED`, `FILES_CONFIG_DIR`, `FILES_TZ`,
 `FILES_CACHE_SIZE` (rclone's cache for file manager uploads, default `2G`), and the generated
-`FILES_ADMIN_PASSWORD` and `FILES_WEBDAV_PASSWORD`.
+`FILES_ADMIN_PASSWORD`, `FILES_WEBDAV_PASSWORD` and `FILES_CONTROL_TOKEN`.
 
 **Phone:** `~/.config/dragonfly-backup/config` in Termux: `CAMERA_DIRS` (default
 `/sdcard/DCIM/Camera`), `KEEP_DIR` (`/sdcard/Keep`), `KEEP_DAYS` (30), `DELETE` (`0` never removes
@@ -372,21 +428,25 @@ On the server, from `~/apps/dragonfly`:
 ./install.sh --status         # includes Files: running, and the groups
 
 F="docker compose --project-directory deploy/server exec files-sync python3 /app/dragonfly_files.py"
-$F mirror      # copy the library to the mirror now
+$F mirror      # sync the library and the mirror now, and wait for it
+$F check       # what a sync would do, on the Files page; changes nothing
+$F pause 1h    # hold everything automatic (30m, 1h, tonight, tomorrow, or until you resume)
+$F stop        # stop the sync that is running
 $F accounts    # show every account and its free space
-$F resume      # carry on after a pause, once you've dealt with its reason
+$F resume      # end your pause; or carry on after a refusal, once you've dealt with its reason
 $F health      # the monthly check now (and send the Telegram summary)
 $F organize    # sort Keep/_Inbox now
-$F status      # what the Files panel shows, as JSON
+$F status      # what is known about the accounts, the phone and the last sync, as JSON
 docker compose --project-directory deploy/server logs -f files-sync     # what it's doing
 ```
 
 On the phone, in Termux: `dragonfly-backup run` (back up now), `dragonfly-backup status`,
-`dragonfly-backup resume` (after a pause) and `dragonfly-backup unschedule` (stop the hourly job).
+`dragonfly-backup pause` (this phone only), `dragonfly-backup resume` and `dragonfly-backup unschedule` (stop the hourly job).
 
 ## Troubleshooting
 
-- **The Files panel says "Not set up".** Its message names the problem, such as a missing
+- **The Files page says controls aren't set up.** Run `./install.sh` once: it makes the token they need.
+- **Files under Apps › Dev says "Not set up".** Its message names the problem, such as a missing
   `files.json` or a remote that isn't in rclone.conf. Run `./install.sh --files`.
 - **An account isn't connected.** Its line under *Accounts* and `./install.sh --status` say why. Run
   `./install.sh --files` and answer n to *Add or change cloud accounts*: it signs in to each one
@@ -409,14 +469,17 @@ On the phone, in Termux: `dragonfly-backup run` (back up now), `dragonfly-backup
   internet connection.
 - **The file manager says "failed to list objs … connection refused".** No account is connected yet,
   or files-sync isn't running. `./install.sh --status` says which.
+- **A file is left out after an error.** *Sync now* tries it again; the activity list says what the provider
+  answered. Some providers refuse certain names or sizes: rename it, or put it in another account.
 - **The mirror is out of room.** Group B can't hold everything in the library: add an account to it
   (`./install.sh --files`), or free space.
 - **The phone hasn't backed up for days.** Check Termux's battery setting (*Unrestricted*), run
   `dragonfly-backup run` to see any error, and look at `~/.local/share/dragonfly-backup/log.txt`.
-- **Nothing is removed from the phone.** Removal waits for a mirror run after the upload, and for
-  files to be 30 days old. `dragonfly-backup status` shows how many are waiting.
+- **Nothing is removed from the phone.** Removal waits for a sync after the upload that copied everything,
+  and for files to be 30 days old. `dragonfly-backup status` shows how many are waiting.
 - **The file manager shows its own login page.** Dragonfly couldn't sign in to it.
   `docker compose --project-directory deploy/server logs dragonfly | grep files` says why; usually
   files-browser is still starting.
-- **Search misses a new file.** The index is rebuilt after the nightly mirror. Browsing always
-  shows the current files, within a few minutes of an upload.
+- **Search misses a file.** The Files page says how many files the index holds and from when. A file you added
+  on a provider's website is found after you open its folder in the file manager, or after *Rebuild*. Browsing
+  always shows the current files, within a few minutes.

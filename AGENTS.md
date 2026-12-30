@@ -12,19 +12,19 @@ Dragonfly acts with people's real accounts: cloud storage, Google, Telegram, Tod
 - **If something running looks risky, pause it first**, then tell the user the reason and how to resolve it.
 - Tests and experiments use local stand-ins, never real providers or accounts.
 
-It lives in `deploy/files/dragonfly_files.py` (account states, `pace`, `report`), `deploy/files/phone/dragonfly-backup.sh` (`paused`), `install.sh` (`files_connect`) and `bridge/guard.go`. Requests from the bridge to anything but the user's own deployments go through a `newGuard` client.
+It lives in `deploy/files/dragonfly_files.py` (account states, `pace`, `report`), `deploy/files/sync_engine.py` (`failed`; `RefusalTest` counts contacts), `deploy/files/phone/dragonfly-backup.sh` (`paused`), `install.sh` (`files_connect`) and `bridge/guard.go`. Requests from the bridge to anything but the user's own deployments go through a `newGuard` client.
 
 ## Project Structure & Module Organization
 
 Dragonfly is a Glance dashboard behind Google authentication. `entrypoint.sh` starts oauth2-proxy, Glance, and a Go calendar bridge in one container; only the proxy is externally accessible.
 
 - `config/glance.yml`: shared settings and page includes.
-- `config/pages/`: Home, Apps (`apps`), and Platforms (`platforms`) YAML layouts. Apps shows Live, Staging and Dev as tabs; Dev rows carry container and native-service controls.
+- `config/pages/`: Home, Apps (`apps`), Platforms (`platforms`) and Files (`storage`, since `/files/` is the file manager; `entrypoint.sh` leaves it out when Files is off) YAML layouts. Apps shows Live, Staging and Dev as tabs; Dev rows carry container and native-service controls.
 - `assets/`: dashboard CSS, branding images, and icons.
 - `bridge/`: independent Go module converting ICS feeds into JSON; calendar, provider, news, deployment, server-discovery, and container-control tests live in `*_test.go`, with fixtures in `testdata/`.
 - `config/monitoring.json`: non-secret provider inventory with example deployments (a user's own list goes in the Git-ignored `config/monitoring.local.json`, used instead when present), environment-specific deployments, dependency mappings, and news sources.
 - `Dockerfile`, `render.yaml`, and `deploy/`: container build and Render, Koyeb, and Modal deployment configuration; `install.sh` sets up and runs the dashboard on a server of your own from `deploy/server/`: it discovers every container, reads service manifests (`~/.config/services.d/*.json`), installs the `dragonfly-facts.timer` host timer (`deploy/server/facts.py`) for native services and `dragonfly-control.path` (`deploy/server/control.py`) to start, stop and restart them, and sets up Telegram alerts. Check it with `shellcheck -S warning install.sh`.
-- `deploy/files/`: Dragonfly Files, opt in with `./install.sh --files` (compose profile `files`): `dragonfly_files.py` (the files-sync service: rclone mirror, monthly account checks, Keep sorting, Telegram inbox, OpenList setup), `whatsapp_export.py`, their `test_dragonfly_files.py`, the image's `Dockerfile`, and `phone/dragonfly-backup.sh` (Termux). The bridge's `files.go` serves the file browser at `/files/` and the Dev tab's Files panel. Guide: `docs/files.md`.
+- `deploy/files/`: Dragonfly Files, opt in with `./install.sh --files` (compose profile `files`): `dragonfly_files.py` (the files-sync service: accounts and their pauses, schedule, Keep sorting, Telegram bot, OpenList setup and search index), `sync_engine.py` (compares and syncs the library and the mirror through the rclone that is already signed in), `files_control.py` (what the Files page, bot and commands ask of it, and its internal HTTP API), `whatsapp_export.py`, their `test_*.py`, the image's `Dockerfile`, and `phone/dragonfly-backup.sh` (Termux). The bridge's `files.go` serves the file browser at `/files/` and the Dev tab's Files line; `files_control.go` serves `/api/files/` for the Files page (`assets/files.js`) and reports what you change in the file manager. Guide: `docs/files.md`.
 
 ## Build, Test, and Development Commands
 
