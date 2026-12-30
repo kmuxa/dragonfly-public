@@ -332,6 +332,7 @@ func devView(resp devResponse, snap *serverSnapshot, checks []gatusStatus) appsV
 	}
 	groups := map[string][]cardView{}
 	used := map[string]bool{}
+	related := relatedIcons(services)
 	fine, total, stopped := 0, 0, 0
 	var bad []chip
 	for _, app := range groupApps(services) {
@@ -346,7 +347,7 @@ func devView(resp devResponse, snap *serverSnapshot, checks []gatusStatus) appsV
 		if len(members) == 0 {
 			continue
 		}
-		card := appCard(members, resp, snap, checks)
+		card := appCard(members, resp, snap, checks, related)
 		groups[members[0].Group] = append(groups[members[0].Group], card)
 		total++
 		switch card.Tone {
@@ -417,7 +418,25 @@ func serviceIcons(s serverService, parent []string) []string {
 	return iconList(s.Icon, []string{s.ID, s.Compose}, image, s.URL, parent)
 }
 
-func appCard(members []deploymentStatus, resp devResponse, snap *serverSnapshot, checks []gatusStatus) cardView {
+// familyName is what related services share: "shop" of shop-web and shop-dev.
+func familyName(id string) string {
+	first, _, _ := strings.Cut(strings.ToLower(id), "-")
+	return first
+}
+
+// relatedIcons are the icons of services' own web pages, for the services of
+// the same family that have none.
+func relatedIcons(services []serverService) map[string]string {
+	out := map[string]string{}
+	for _, s := range services {
+		if icon := favicons.icon(s.URL); s.URL != "" && icon != "" && out[familyName(s.ID)] == "" {
+			out[familyName(s.ID)] = icon
+		}
+	}
+	return out
+}
+
+func appCard(members []deploymentStatus, resp devResponse, snap *serverSnapshot, checks []gatusStatus, related map[string]string) cardView {
 	main := members[0]
 	svc := *main.service
 	name := displayName(svc, true)
@@ -429,7 +448,11 @@ func appCard(members []deploymentStatus, resp devResponse, snap *serverSnapshot,
 	if svc.Container == "" {
 		image = ""
 	}
-	icons := iconList(svc.Icon, names, image, svc.URL, nil)
+	var family []string
+	if icon := related[familyName(names[0])]; icon != "" {
+		family = []string{icon}
+	}
+	icons := iconList(svc.Icon, names, image, svc.URL, family)
 	card := cardView{Anchor: "df-service-others-" + main.Name, Name: name, Description: svc.Description, Context: "Apps · Dev · " + main.Group,
 		Icon: newIcon(icons, name), Actions: rowActions(main, name, resp.MetricsURL), Tone: "ok", State: "OK"}
 	if svc.Description == shortImage(svc.Image) {

@@ -202,6 +202,7 @@ func (s *serviceStats) source(ctx context.Context, src statsSource) ([]figure, e
 		value, text, ok := 0.0, "", false
 		if src.Type == "prometheus" {
 			value, ok = prometheusSum(body, item.Metric)
+			ok = ok || item.Bad // a counter of problems appears with the first one
 		} else if raw, found := jsonPath(doc, item.Path); found {
 			if value, ok = raw.(float64); !ok {
 				text, _ = raw.(string)

@@ -197,7 +197,8 @@ above zero.
   with its own buttons. Stop and Restart on the card act on every part, in an order that respects
   `depends_on`; Stop asks first when there is more than one.
 - **Icon.** The manifest's `icon` or the `svc.icon` label; else the one known for its name or image; else
-  its web page's own (asked once a day); else a guess from the image name; else its parent's; else a letter.
+  its web page's own (asked once a day); else a guess from the image name; else its parent's or that of a related service
+  (`shop-app` shares the one of `shop-dev`); else a letter.
 - **Image** with the first 12 characters of its digest; point at it for all of it.
 
 **Updates** come from [Diun](https://crazymax.dev/diun/): Dragonfly reads the list Diun keeps (its gRPC port
