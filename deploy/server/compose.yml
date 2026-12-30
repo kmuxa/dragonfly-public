@@ -42,6 +42,9 @@ services:
       FILES_UPSTREAM: ${FILES_UPSTREAM-}
       FILES_ADMIN_PASSWORD: ${FILES_ADMIN_PASSWORD-}
       FILES_STATUS_FILE: /files-state/status.json
+      # files-sync's API, behind the Files page.
+      FILES_CONTROL_URL: http://files-sync:8081
+      FILES_CONTROL_TOKEN: ${FILES_CONTROL_TOKEN-}
     # Your group, so Dragonfly can write requests into FACTS_DIR/requests (mode 2770).
     group_add:
       - "${CONTROL_GID:-65534}" # nogroup until install.sh sets it
@@ -102,8 +105,8 @@ services:
     restart: unless-stopped
 
   # Dragonfly Files (profile "files", ./install.sh --files): rclone pools your
-  # cloud accounts into a library (group A) and a mirror (group B), copies one
-  # to the other nightly, checks every account monthly, sorts Keep and runs the
+  # cloud accounts into a library (group A) and a mirror (group B), keeps the
+  # second copy up to date soon after changes and nightly, checks every account monthly, sorts Keep and runs the
   # Telegram inbox; it serves every account over WebDAV to the browser below,
   # on the internal "files" network only. No files are kept on this server.
   # See docs/files.md.
@@ -123,6 +126,8 @@ services:
       FILES_ADMIN_PASSWORD: ${FILES_ADMIN_PASSWORD-}
       FILES_WEBDAV_PASSWORD: ${FILES_WEBDAV_PASSWORD-}
       FILES_CACHE_SIZE: ${FILES_CACHE_SIZE:-2G}
+      # What the Files page needs to see and control syncing (internal network only).
+      FILES_CONTROL_TOKEN: ${FILES_CONTROL_TOKEN-}
     volumes:
       - ${FILES_CONFIG_DIR:-${HOME}/.config/dragonfly/files}:/config
       - files-state:/state

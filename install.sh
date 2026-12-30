@@ -835,7 +835,7 @@ files_fit_groups() {
   fi
   new=$(files_json new)
   [[ -n $new ]] || return 0
-  echo "  New accounts. For each: a = the library (the phone backs up here), b = the mirror (the nightly copy),"
+  echo "  New accounts. For each: a = the library (the phone backs up here), b = the mirror (the second copy),"
   echo "  f = shown in the file manager only, Enter = don't use it for now."
   # On descriptor 3, so the questions can read the terminal.
   while IFS= read -r name <&3; do
@@ -929,7 +929,7 @@ MSG
       warn "group A has no account left; choose the groups again"
     fi
   fi
-  echo "  Group A, the library: the phone backs up here. Group B, the mirror: a nightly copy of group A."
+  echo "  Group A, the library: the phone backs up here. Group B, the mirror: a second copy of group A."
   echo "  Give each group about the same free space; the library can't hold more than the mirror can copy."
   echo "  Your accounts: $(tr '\n' ' ' <<<"$remotes")"
   local lib mir browse
@@ -963,6 +963,7 @@ configure_files() { # 0: just repair, without questions about accounts
   env_put "$COMPOSE_ENV" FILES_UPSTREAM http://files-browser:5244
   [[ -n $(env_get "$COMPOSE_ENV" FILES_ADMIN_PASSWORD) ]] || env_put "$COMPOSE_ENV" FILES_ADMIN_PASSWORD "$(openssl rand -hex 24)"
   [[ -n $(env_get "$COMPOSE_ENV" FILES_WEBDAV_PASSWORD) ]] || env_put "$COMPOSE_ENV" FILES_WEBDAV_PASSWORD "$(openssl rand -hex 24)"
+  [[ -n $(env_get "$COMPOSE_ENV" FILES_CONTROL_TOKEN) ]] || env_put "$COMPOSE_ENV" FILES_CONTROL_TOKEN "$(openssl rand -hex 24)"
   tz=$(timedatectl show -p Timezone --value 2>/dev/null || cat /etc/timezone 2>/dev/null || true)
   env_has "$COMPOSE_ENV" FILES_TZ || env_put "$COMPOSE_ENV" FILES_TZ "${tz:-UTC}"
   set_profile files on
@@ -985,7 +986,7 @@ configure_files() { # 0: just repair, without questions about accounts
 }
 JSON
   chmod 644 "$SERVICES_DIR/$FILES_MANIFEST"
-  ok "on: the file browser at $(env_get "$ENV_FILE" PUBLIC_URL)/files/, status under Apps > Dev"
+  ok "on: the Files page at $(env_get "$ENV_FILE" PUBLIC_URL)/storage, the file manager at $(env_get "$ENV_FILE" PUBLIC_URL)/files/"
 }
 
 # The normal install asks once; --files sets it up, --files-off turns it off.
@@ -996,7 +997,7 @@ maybe_files() {
     local answer
     echo
     echo "  Dragonfly Files (optional): back up your phone's camera and the things you choose to keep"
-    echo "  to free cloud accounts over Wi-Fi, mirror them nightly, and browse every account here."
+    echo "  to free cloud accounts over Wi-Fi, keep a second copy, and browse every account here."
     answer=$(ask "Set it up now? (later: ./install.sh --files) y/n" n)
     if [[ $answer == [yY]* ]]; then configure_files; else env_put "$COMPOSE_ENV" FILES_ENABLED 0; fi
   fi

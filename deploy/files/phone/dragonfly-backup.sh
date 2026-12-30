@@ -5,9 +5,12 @@
 #   dragonfly-backup setup     install what it needs, the hourly Wi-Fi job and the share handlers
 #   dragonfly-backup run       back up now (the job runs this)
 #   dragonfly-backup status    what's been backed up and what's waiting to be removed
-#   dragonfly-backup resume    carry on after a pause, once you've dealt with its reason
+#   dragonfly-backup pause     back up nothing until you resume (this phone only)
+#   dragonfly-backup resume    end your pause; or carry on after a provider refused, once
+#                              you've dealt with its reason
 #   dragonfly-backup unschedule   stop the hourly job
 #
+# While Files is paused on the dashboard, the phone waits too.
 # When a provider refuses something, it pauses and shows a notification: pressing
 # on could get your accounts locked.
 #
@@ -20,7 +23,7 @@
 # Settings: ~/.config/dragonfly-backup/config. See docs/files.md in Dragonfly.
 set -uo pipefail
 
-VERSION=1
+VERSION=2
 CONF_DIR="$HOME/.config/dragonfly-backup"
 DATA_DIR="$HOME/.local/share/dragonfly-backup"
 LEDGER="$DATA_DIR/ledger.tsv" # path, size, mtime, verified at, destination
@@ -42,6 +45,8 @@ KEEP_FREE_MB=200 # left free in the library
 # and three seconds between runs, since each one signs in.
 export RCLONE_RETRIES=1 RCLONE_LOW_LEVEL_RETRIES=2 RCLONE_TPSLIMIT=3
 PAUSED="$DATA_DIR/paused"
+HOLD="$DATA_DIR/hold"               # you paused this phone
+SERVER_HOLD="$DATA_DIR/server-hold" # the dashboard paused Files: ask again after this time
 rclone() {
   local code=0
   sleep 3
@@ -112,6 +117,15 @@ SH
 termux-wake-lock; "$SELF" run --scheduled; termux-wake-unlock
 SH
   chmod 700 "$HOME/.local/bin/dragonfly-backup-job"
+  # Home-screen buttons, for the Termux:Widget app (optional).
+  mkdir -p "$HOME/.shortcuts" && chmod 700 "$HOME/.shortcuts"
+  local label action
+  while IFS='|' read -r label action; do
+    printf '#!/data/data/com.termux/files/usr/bin/bash\n"%s" %s; echo; read -rp "Press Enter to close"\n' "$SELF" "$action" >"$HOME/.shortcuts/$label"
+    chmod 700 "$HOME/.shortcuts/$label"
+  done <<<'Back up now|run
+Pause backup|pause
+Resume backup|resume'
   local extra=()
   ((CHARGING_ONLY)) && extra=(--charging true)
   termux-job-scheduler --job-id "$JOB_ID" --script "$HOME/.local/bin/dragonfly-backup-job" \
@@ -120,6 +134,7 @@ SH
     echo "! couldn't schedule the job: is the Termux:API app installed (from F-Droid, like Termux)?"
   grep -q '.local/bin' "$HOME/.bashrc" 2>/dev/null || echo 'export PATH="$HOME/.local/bin:$PATH"' >>"$HOME/.bashrc"
   echo "✓ share files or links to Termux (choose Edit for files) to keep them"
+  echo "✓ for home-screen buttons, install Termux:Widget from F-Droid and add its widget"
   echo "  Run the first backup now, with Termux open: dragonfly-backup run"
 }
 
@@ -147,6 +162,11 @@ run() {
   exec 9>"$DATA_DIR/.lock"
   flock -n 9 || { say "another backup is running"; return 0; }
   paused && return 1
+  if [[ -e $HOLD ]]; then
+    say "you paused this phone's backup: dragonfly-backup resume carries on"
+    return 0
+  fi
+  if [[ ${1:-} == --scheduled && -s $SERVER_HOLD ]] && (($(<"$SERVER_HOLD") > $(date +%s))); then return 0; fi
   type -P rclone >/dev/null || { say "rclone is missing: dragonfly-backup setup"; return 1; }
   local tmp
   tmp=$(mktemp -d) || return 1
@@ -161,6 +181,23 @@ run() {
     -n $(find "$DATA_DIR/in-touch" -mmin -720 2>/dev/null) ]]; then
     return 0
   fi
+  # What the server says: is Files paused on the dashboard, and since when is there a
+  # second copy of everything? Read before uploading, so new files are never counted in.
+  local server mirror_at hold
+  server=$(rclone cat "${REMOTE}.status/server.json" 2>/dev/null) || server=""
+  mirror_at=$(jq -r '.mirrorAt // 0' <<<"$server" 2>/dev/null) || mirror_at=0
+  [[ $mirror_at =~ ^[0-9]+$ ]] || mirror_at=0
+  # Paused: when to ask again (its end, or in three hours); 0: not paused.
+  hold=$(jq -r --argjson now "$started" 'if .hold == true and ((.holdUntil // 0) == 0 or .holdUntil > $now)
+    then ([(if (.holdUntil // 0) == 0 then $now + 10800 else .holdUntil end), $now + 10800] | min) else 0 end' <<<"$server" 2>/dev/null) || hold=0
+  [[ $hold =~ ^[0-9]+$ ]] || hold=0
+  if ((hold)); then
+    echo "$hold" >"$SERVER_HOLD"
+    say "Files is paused on the dashboard: nothing is uploaded or removed until it's resumed there"
+    return 0
+  fi
+  rm -f "$SERVER_HOLD"
+  if [[ -s $PAUSED ]]; then paused; return 1; fi
   # How much the library can take (-1: the accounts don't say).
   room=$(rclone about "$REMOTE" --json 2>>"$LOG" | jq -r '.free // -1' 2>/dev/null) || room=-1
   [[ $room =~ ^[0-9]+$ ]] || room=-1
@@ -232,9 +269,6 @@ run() {
   fi
   if paused; then return 1; fi
   # 3. Free the phone: only what a finished mirror run has a second copy of.
-  local mirror_at
-  mirror_at=$(rclone cat "${REMOTE}.status/server.json" 2>/dev/null | jq -r '.mirrorAt // 0' 2>/dev/null) || mirror_at=0
-  [[ $mirror_at =~ ^[0-9]+$ ]] || mirror_at=0
   now=$(date +%s)
   local path verified rest cur_size cur_mtime removed=()
   if [[ -f $LEDGER ]]; then
@@ -259,7 +293,7 @@ run() {
     say "removed $deleted file(s) from the phone (backed up and mirrored)"
   fi
   ((mirror_at == 0)) && ((DELETE)) && say "nothing is removed until the server's first mirror run finishes"
-  # 4. Tell the server (Dragonfly shows it under Apps > Dev > Files).
+  # 4. Tell the server (Dragonfly shows it on its Files page).
   local free
   free=$(df -B1 --output=avail /sdcard 2>/dev/null | tail -n 1 | tr -d ' ') || free=0
   jq -n --arg at "$(date -u +%FT%TZ)" --arg device "$(getprop ro.product.model 2>/dev/null || echo Android)" \
@@ -280,6 +314,8 @@ status() {
   echo "Backed up and still on the phone: ${#SEEN[@]} file(s) (removed after $KEEP_DAYS days, once mirrored)"
   echo "Remote: $REMOTE   camera: $CAMERA_DIRS   keep: $KEEP_DIR   remove: $( ((DELETE)) && echo on || echo off)"
   [[ ! -s $PAUSED ]] || echo "PAUSED: $(<"$PAUSED") (dragonfly-backup resume carries on)"
+  [[ ! -e $HOLD ]] || echo "Paused by you (dragonfly-backup resume carries on)"
+  [[ ! -s $SERVER_HOLD ]] || echo "Waiting: Files is paused on the dashboard"
   echo "Last log lines:"; tail -n 5 "$LOG" 2>/dev/null | sed 's/^/  /'
 }
 
@@ -287,7 +323,9 @@ case ${1:-run} in
   setup) setup ;;
   run) run "${2:-}" ;;
   status) status ;;
-  resume) rm -f "$PAUSED"; run ;;
+  pause) mkdir -p "$DATA_DIR"; touch "$HOLD"; echo "✓ paused; nothing is backed up from this phone until you resume" ;;
+  # Your own pause first: a provider's refusal is a separate, deliberate step.
+  resume) if [[ -e $HOLD ]]; then rm -f "$HOLD"; else rm -f "$PAUSED"; fi; run ;;
   unschedule) unschedule ;;
-  *) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

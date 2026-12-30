@@ -9,9 +9,13 @@ made with `rclone config`) and files.json (which account is in which group).
     run            the service: everything below on a schedule, plus
                    rclone's WebDAV server for the file browser and the
                    Telegram inbox
-    mirror         copy the library (group A) to the mirror (group B) now
+    mirror         sync the library (group A) and the mirror (group B) now
+    check          say what a sync would do, without changing anything
+    pause [1h]     hold everything automatic: 30m, 1h, tonight, tomorrow, or until you resume
+    stop           stop the sync that is running
     accounts       read every connected account's free space now
-    resume [name]  carry on after a pause, once you've dealt with its reason
+    resume [name]  end your pause; or carry on after a provider refused, once
+                   you've dealt with its reason
     health         the monthly check now (accounts, write and read back, mirror)
     organize       sort Keep/_Inbox now (and turn WhatsApp exports into pages)
     status         print the status Dragonfly shows
@@ -20,9 +24,10 @@ made with `rclone config`) and files.json (which account is in which group).
 
 Group A is "the library": rclone pools its accounts into one drive
 (dflibrary:) under the folder files.json names as root. The phone uploads
-there. Group B pools the others (dfmirror:) and receives a copy of the
-library every night; what you delete from the library is kept in the
-mirror's .trash/<date>/ for trashDays. The phone deletes a file only after
+there. Group B pools the others (dfmirror:) and holds a second copy, kept up
+by sync_engine.py soon after changes and every night; what you delete from the
+library is kept in the mirror's .trash/<date>/ for trashDays. files_control.py
+is what the Files page, the Telegram bot and the commands below ask it to do. The phone deletes a file only after
 it was verified in the library and a later mirror run succeeded, which it
 learns from .status/server.json in the library.
 
@@ -90,6 +95,8 @@ DEFAULTS = {
     "organizeMinutes": 60,
     "maxConvertMB": 500,
     "keepFreeMB": 200,
+    "syncAfterMinutes": 30,
+    "syncEveryHours": 3,
     "severalAllowed": [],
 }
 
@@ -192,6 +199,89 @@ def update_state(**changes):
         _write_json(STATE_FILE, state, 0o600)
 
 
+ACTIVITY_MAX = 4 * 1024 * 1024
+_activity_lock = threading.Lock()
+
+
+def activity(kind, text, by="", ok=True, files=None, **more):
+    """One line in the activity list: kind is sync, you, phone, telegram, inbox or pause."""
+    path = os.path.join(STATE_DIR, "activity.jsonl")
+    entry = {"id": secrets.token_hex(6), "at": iso(), "kind": kind, "text": text[:1000], "by": by, "ok": ok, **more}
+    if files:
+        entry.update(files=files[:500], fileCount=len(files))
+    with _activity_lock:
+        try:
+            os.makedirs(STATE_DIR, exist_ok=True)
+            with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "a", encoding="utf-8") as f:
+                f.write(json.dumps(entry, separators=(",", ":")) + "\n")
+            if os.path.getsize(path) > ACTIVITY_MAX:  # keep the newer half
+                with open(path, encoding="utf-8") as f:
+                    lines = f.readlines()
+                with open(path + ".tmp", "w", encoding="utf-8") as f:
+                    f.writelines(lines[len(lines) // 2:])
+                os.replace(path + ".tmp", path)
+        except OSError as e:
+            log("activity:", e)
+
+
+def read_activity(query=""):
+    """The latest first. ?kind=you&limit=50, or ?id=… for one with all its files."""
+    q = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
+    limit = min(int(q["limit"]), 200) if q.get("limit", "").isdigit() else 50
+    try:
+        with open(os.path.join(STATE_DIR, "activity.jsonl"), encoding="utf-8") as f:
+            lines = f.readlines()
+    except OSError:
+        lines = []
+    out = []
+    for line in reversed(lines):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if q.get("id"):
+            if entry.get("id") == q["id"]:
+                return {"entries": [entry]}
+            continue
+        if q.get("kind") and entry.get("kind") != q["kind"]:
+            continue
+        entry["files"] = entry.get("files", [])[:5]
+        out.append(entry)
+        if len(out) >= limit:
+            break
+    return {"entries": out}
+
+
+def changed(what):
+    """Something new to sync: it starts syncAfterMinutes after the last of these."""
+    update_state(changedAt=time.time(), changedWhat=what)
+
+
+def search_touched(folders):
+    """These folders of the file manager changed: their part of the search index is renewed."""
+    with _file_lock():
+        state = _read_json(STATE_FILE, {})
+        touched = sorted({*(state.get("searchTouched") or []), *folders})
+        state["searchTouched"] = ["/Library"] if len(touched) > 40 else touched
+        _write_json(STATE_FILE, state, 0o600)
+
+
+def server_file(now=True, **changes):
+    """.status/server.json in the library: what the phone needs to know."""
+    update_state(server={**(read_state().get("server") or {}), **changes}, serverDirty=True)
+    if now and webdav_up():
+        try:
+            send_server_file()
+        except (RcloneError, subprocess.TimeoutExpired) as e:
+            log("couldn't write the phone's note yet:", e)
+
+
+def send_server_file():
+    server = read_state().get("server") or {}
+    rcat(f"{KEEP}:.status/server.json", json.dumps({"mirrorAt": 0, **server, "at": iso()}).encode())
+    update_state(serverDirty=False)
+
+
 class Busy(RuntimeError):
     pass
 
@@ -221,6 +311,14 @@ class ConfigError(Exception):
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_. -]{0,62}$")
 
 
+_config = {"cfg": None}
+
+
+def config():
+    """The settings the service runs with (read afresh by a command)."""
+    return _config["cfg"] or load_config()
+
+
 def load_config(remotes=None):
     """files.json with defaults, checked against the remotes in rclone.conf."""
     raw = _read_json(CONFIG_FILE, None)
@@ -245,7 +343,7 @@ def load_config(remotes=None):
                 raise ConfigError(f'"{r}" is a name Dragonfly uses itself; rename that remote')
     if not isinstance(cfg["root"], str) or not re.match(r"^[A-Za-z0-9][A-Za-z0-9_. -]{0,62}$", cfg["root"]):
         raise ConfigError('"root" must be a plain folder name, such as "Dragonfly"')
-    for key in ("mirrorHour", "healthDays", "trashDays", "maxDelete", "organizeMinutes", "maxConvertMB", "keepFreeMB"):
+    for key in ("mirrorHour", "healthDays", "trashDays", "maxDelete", "organizeMinutes", "maxConvertMB", "keepFreeMB", "syncAfterMinutes", "syncEveryHours"):
         if not isinstance(cfg[key], int) or cfg[key] < 0:
             raise ConfigError(f'"{key}" must be a whole number')
     if not 0 <= cfg["mirrorHour"] <= 23:
@@ -440,6 +538,9 @@ def remote_types():
 
 
 def about(remote):
+    """An account's free space: over the connection that is open, if it's in use there."""
+    if ((read_state().get("accounts") or {}).get(remote) or {}).get("state") in CONNECTED and sync_engine.up():
+        return sync_engine.about(remote)
     p = rclone("about", f"{remote}:", "--json", timeout=180)
     data = json.loads(p.stdout or b"{}")
     return {k: data[k] for k in ("total", "used", "free") if isinstance(data.get(k), (int, float))}
@@ -654,6 +755,7 @@ def check_due(cfg, known, force):
     sections = remote_sections()
     held = held_accounts(cfg, sections)
     fresh = signed_in_by_you()
+    refused = read_state().get("refusedBy") or []
     now = time.time()
     accounts, checked, news = {}, [], []
     for group, name in account_groups(cfg):
@@ -675,6 +777,8 @@ def check_due(cfg, known, force):
             due = state in (None, "", "held") or changed
         if name in fresh:
             due = True
+        elif name in refused:  # it refused a file: not even its daily check until you resume
+            due = False
         elif now < old.get("notBefore", 0):
             due = False
         if not due:
@@ -756,6 +860,7 @@ def set_aside(cfg, name, error):
 def resume_tasks():
     state = read_state()
     changes = {k: None for k in state if k.endswith("Paused")}
+    changes.update({k: 0 for k in state if k.endswith("Fails")}, mirrorRetryAt=None, refusedBy=None)
     if state.get("mirrorPaused"):
         changes["mirrorAt"] = None
     update_state(stopped=None, **changes)
@@ -829,12 +934,20 @@ def tg_api(method, params=None, timeout=30):
     return reply["result"]
 
 
-def notify(text):
+def keyboard(buttons):
+    """[[(label, what it sends back)]] as Telegram's inline buttons."""
+    return json.dumps({"inline_keyboard": [[{"text": label, "callback_data": data[:64]} for label, data in row] for row in buttons]})
+
+
+def notify(text, buttons=None):
     """A message to your Telegram, if alerts are set up. Never fails the caller."""
     if not (tg_token() and tg_chat()):
         return
     try:
-        tg_api("sendMessage", {"chat_id": tg_chat(), "text": text[:4000], "disable_web_page_preview": "true"})
+        params = {"chat_id": tg_chat(), "text": text[:4000], "disable_web_page_preview": "true"}
+        if buttons:
+            params["reply_markup"] = keyboard(buttons)
+        tg_api("sendMessage", params)
     except Exception as e:  # noqa: BLE001 - alerts are best effort
         log("telegram: couldn't send:", e)
 
@@ -874,7 +987,7 @@ def task_organize(cfg):
     inbox = f"{KEEP}:Keep/_Inbox"
     items = [i for i in lsjson(inbox, "-R", "--files-only") if not i["Name"].startswith(".")]
     sorted_count = converted = 0
-    errors, notes = [], []
+    errors, notes, filed = [], [], []
     for item in items:
         src = f"{inbox}/{item['Path']}"
         try:
@@ -882,10 +995,11 @@ def task_organize(cfg):
             if chat and item.get("Size", 0) > cfg["maxConvertMB"] * 1024 * 1024:
                 notes.append(f"{item['Name']}: bigger than maxConvertMB ({cfg['maxConvertMB']} MB); left in the inbox")
             elif chat:
-                convert_whatsapp(cfg, src, item, chat)
+                filed.append({"do": "sort", "path": convert_whatsapp(cfg, src, item, chat), "from": item["Path"], "size": item.get("Size", 0)})
                 converted += 1
             else:
-                move_unique(src, f"{KEEP}:Keep/{category_of(item['Name'])}/{month_of(item)}", item["Name"])
+                dst = move_unique(src, f"{KEEP}:Keep/{category_of(item['Name'])}/{month_of(item)}", item["Name"])
+                filed.append({"do": "sort", "path": dst.split(":", 1)[1], "from": item["Path"], "size": item.get("Size", 0)})
                 sorted_count += 1
         except Exception as e:  # noqa: BLE001 - one bad file mustn't stop the rest
             errors.append(f"{item['Name']}: {e}")
@@ -899,6 +1013,10 @@ def task_organize(cfg):
     update_status("inbox", result)
     if sorted_count or converted:
         log(f"organize: sorted {sorted_count}, turned {converted} WhatsApp export(s) into pages")
+        text = f"Sorted {sorted_count} file(s) from the Keep inbox" + (f" and made {converted} WhatsApp chat(s) readable" if converted else "")
+        activity("inbox", text, by="schedule", ok=not errors, files=filed)
+        changed("the Keep inbox was sorted")
+        search_touched({"/Library/Keep/_Inbox", *(f"/Library/{os.path.dirname(f['path'])}" for f in filed)})
     return result
 
 
@@ -918,126 +1036,27 @@ def convert_whatsapp(cfg, src, item, chat):
         rclone("copy", out, dest, timeout=3600)
     rclone("moveto", src, f"{dest}/export.zip", timeout=3600)
     log(f"organize: WhatsApp chat {chat!r}: {info['messages']} messages, {info['media']} files → {dest}")
+    return f"{dest.split(':', 1)[1]}/index.html"
 
 
-def mirror_plan(room_left):
-    """What the mirror still needs: (bytes needed, files that fit in room_left or None for all)."""
-    skip = ("--exclude", "/.trash/**", "--exclude", "/.health/**")
-    listing = ("-R", "--files-only", "--no-modtime", "--no-mimetype")
-    there = {i["Path"]: i["Size"] for i in lsjson(f"{MIRROR}:", *listing, *skip)}
-    todo = [i for i in lsjson(f"{LIBRARY}:", *listing, *skip) if there.get(i["Path"]) != i["Size"]]
-    need = sum(max(0, i["Size"]) for i in todo)
-    if room_left is None or need <= room_left:
-        return need, None
-    fits = []
-    for i in todo:
-        if max(0, i["Size"]) <= room_left:
-            room_left -= max(0, i["Size"])
-            fits.append(i["Path"])
-    return need, fits
-
-
-def task_mirror(cfg):
-    """Library → mirror, after checking which accounts work and whether it fits.
-    Deletions go to the mirror's .trash/<date>/ first."""
-    result = {"lastRun": iso(), "ok": False}
-    started = time.monotonic()
-    try:
-        if not cfg["mirror"]:
-            raise RcloneError('no "mirror" accounts in files.json: the library has no second copy')
-        accounts, changed = refresh_accounts(cfg, force=True)  # their free space now
-        if changed:
-            restart_webdav()
-        mirror_run(cfg, accounts, result)
-        result["seconds"] = int(time.monotonic() - started)
-        log(f"mirror: done in {result['seconds']}s, {result['copied']} copied, {result['deleted']} moved to the mirror's trash")
-    except (RcloneError, ValueError, subprocess.TimeoutExpired) as e:
-        result["message"] = str(e)
-        if "max-delete threshold" in getattr(e, "stderr", ""):
-            result["message"] = (f"stopped: more than {cfg['maxDelete']} files would leave the mirror. If you meant to "
-                                 "delete them from the library, raise maxDelete in files.json or run the mirror by hand")
-        log("mirror: failed:", result["message"])
-        if getattr(e, "stderr", "") and "max-delete" not in e.stderr:
-            state, why = explain("", str(e))
-            if state in ("signin", "paused"):
-                update_state(mirrorPaused=f"the mirror: {why}")
-                result["message"] = f"paused: {why}"
-                report("the nightly mirror", why, "check that the accounts still work on their websites")
-    previous = (read_status().get("mirror") or {})
-    if not result["ok"] and result.get("message") != previous.get("message") and not read_state().get("mirrorPaused"):
-        notify(f"Dragonfly Files: the mirror needs attention: {result.get('message')}")
-    result["lastOk"] = result["lastRun"] if result["ok"] else previous.get("lastOk")
-    update_status("mirror", result)
-    if result["ok"] and (result["copied"] or result["deleted"]):
-        index_browser()  # it lists every account, so only when there is something new
-    return result
-
-
-def mirror_run(cfg, accounts, result):
-    if not in_state(cfg, accounts, "library", ("ok", "full")):
-        raise RcloneError("no library account (group A) is connected, so there is nothing to copy")
-    if not in_state(cfg, accounts, "mirror", ("ok", "full")):
-        raise RcloneError("no mirror account (group B) is connected, so there is nowhere to copy to")
-    away = [r for r in in_state(cfg, accounts, "mirror", AWAY) if accounts[r].get("everOk")]
-    if away:
-        raise RcloneError(f"waiting for {', '.join(away)}, which holds part of the mirror: without it, its files would be "
-                          "copied twice. Sign in to it again, or take it out of files.json if it's gone for good")
-    missing = in_state(cfg, accounts, "library", AWAY)
-    room_left = room(cfg, accounts, "mirror")
-    need, fits = mirror_plan(room_left)
-    options = [
-        "--exclude", "/.trash/**", "--exclude", "/.health/**",
-        "--transfers", "2", "--checkers", "4",
-        "--use-json-log", "-v", "--stats", "0",
-    ]
-    if fits is not None:
-        # Copy what fits rather than failing half way; nothing is deleted.
-        short = (f"the mirror (group B) is out of room: {human(need)} to copy, {human(room_left)} free. "
-                 "Add an account to it or free some space")
-        copied = 0
-        if fits:
-            with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt") as f:
-                f.write("\n".join(fits) + "\n")
-                f.flush()
-                # --files-from-raw replaces the excludes: the list already leaves those out.
-                copied = count_changes(rclone("copy", f"{LIBRARY}:", f"{MIRROR}:", "--files-from-raw", f.name, *options[4:], timeout=None))[0]
-        result.update(copied=copied, deleted=0)
-        raise RcloneError(f"{short} ({copied} file(s) copied)")
-    if missing:
-        # Their files aren't visible now, and mustn't look deleted: copy only.
-        p = rclone("copy", f"{LIBRARY}:", f"{MIRROR}:", *options, timeout=None)
-    else:
-        today = datetime.now().strftime("%Y-%m-%d")
-        p = rclone("sync", f"{LIBRARY}:", f"{MIRROR}:", "--backup-dir", f"{MIRROR}:.trash/{today}",
-                   "--max-delete", str(cfg["maxDelete"]), *options, timeout=None)
-    copied, deleted = count_changes(p)
-    result.update(ok=True, copied=copied, deleted=deleted)
-    prune_trash(cfg)
-    if missing:
-        result["note"] = f"without {', '.join(missing)} (not connected): nothing is removed from the mirror or the phone meanwhile"
-        return
-    # The phone deletes only what was verified before this moment.
-    rcat(f"{LIBRARY}:.status/server.json", json.dumps({"mirrorAt": int(time.time()), "at": iso()}).encode())
-
-
-def count_changes(p):
-    copied = deleted = 0
-    for line in p.stderr.decode(errors="replace").splitlines():
-        try:
-            msg = json.loads(line).get("msg", "")
-        except ValueError:
-            continue
-        copied += msg.startswith("Copied")
-        deleted += msg == "Moved into backup dir"
-    return copied, deleted
+def task_mirror(cfg, by="schedule", why=""):
+    """Sync the library and the mirror: see sync_engine.py."""
+    return sync_engine.task_sync(cfg, by=by, why=why)
 
 
 def prune_trash(cfg):
+    """Empty what has been in the mirror's trash for trashDays."""
     cutoff = (datetime.now() - timedelta(days=cfg["trashDays"])).strftime("%Y-%m-%d")
-    for d in lsjson(f"{MIRROR}:.trash", "--dirs-only"):
-        if re.match(r"^\d{4}-\d{2}-\d{2}$", d["Name"]) and d["Name"] < cutoff:
-            rclone("purge", f"{MIRROR}:.trash/{d['Name']}", timeout=3600)
-            log("mirror: emptied trash from", d["Name"])
+    for name in in_state(cfg, read_state().get("accounts") or {}, "mirror", ("ok", "full")):
+        trash = f"{cfg['root']}/.trash"
+        try:
+            days = sync_engine.do("operations/list", fs=f"{name}:", remote=trash, opt={"dirsOnly": True}).get("list") or []
+        except sync_engine.Gone:
+            continue
+        for d in days:
+            if re.match(r"^\d{4}-\d{2}-\d{2}$", d["Name"]) and d["Name"] < cutoff:
+                sync_engine.do("operations/purge", fs=f"{name}:", remote=f"{trash}/{d['Name']}")
+                log(f"sync: emptied {name}'s trash from", d["Name"])
 
 
 def task_health(cfg):
@@ -1066,7 +1085,7 @@ def task_health(cfg):
         log(f"health: {name}: {'ok' if acct['ok'] else acct.get('error')}")
     result = {"lastRun": iso(), "accounts": accounts, "ok": all(a["ok"] for a in accounts)}
     if has_remote(LIBRARY) and has_remote(MIRROR):
-        result.update(mirror_check())
+        result.update(mirror_check(cfg))
         result["ok"] = result["ok"] and result.get("mirrorMissing", 1) == 0 and result.get("mirrorDiffer", 1) == 0
     update_status("health", result)
     lines = ["Dragonfly Files: monthly check"]
@@ -1084,26 +1103,17 @@ def task_health(cfg):
     return result
 
 
-def mirror_check():
-    with tempfile.TemporaryDirectory() as tmp:
-        missing, differ = os.path.join(tmp, "missing"), os.path.join(tmp, "differ")
-        try:
-            rclone(
-                "check", f"{LIBRARY}:", f"{MIRROR}:", "--one-way", "--size-only",
-                "--exclude", "/.trash/**", "--exclude", "/.health/**", "--exclude", "/.status/**",
-                "--missing-on-dst", missing, "--differ", differ, timeout=None, ok_codes=(0, 1),
-            )
-        except (RcloneError, subprocess.TimeoutExpired) as e:
-            return {"mirrorError": str(e)}
-
-        def count(path):
-            try:
-                with open(path, encoding="utf-8") as f:
-                    return sum(1 for line in f if line.strip())
-            except OSError:
-                return 0
-
-        return {"mirrorMissing": count(missing), "mirrorDiffer": count(differ)}
+def mirror_check(cfg):
+    """Does the mirror hold everything the library does? Changes nothing."""
+    try:
+        sync_engine.wait_up()
+        accounts = read_state().get("accounts") or {}
+        sides = sync_engine.survey(cfg, accounts)
+        plan, _ = sync_engine.make_plan(cfg, read_state().get("accounts") or {}, sides, sync_engine.read_manifest())
+    except (RcloneError, subprocess.TimeoutExpired) as e:
+        return {"mirrorError": str(e)}
+    lacking = plan["copies"] + [c for c in plan["nofit"] if c["group"] == "mirror"] + plan["bad"]
+    return {"mirrorMissing": len([c for c in lacking if not c.get("old")]) + len(plan["moves"]), "mirrorDiffer": len([c for c in lacking if c.get("old")])}
 
 
 def task_phone():
@@ -1112,7 +1122,18 @@ def task_phone():
         data = json.loads(cat(f"{KEEP}:.status/phone.json"))
     except (RcloneError, ValueError, subprocess.TimeoutExpired):
         data = None
-    update_status("phone", data if isinstance(data, dict) else {"seen": False})
+    if not isinstance(data, dict):
+        data = {"seen": False}
+    before = read_status().get("phone") or {}
+    update_status("phone", data)
+    if data.get("updatedAt") and data["updatedAt"] != before.get("updatedAt"):
+        up, gone, failed = (int(data.get(k) or 0) for k in ("uploaded", "deleted", "failed"))
+        if up or gone or failed or data.get("error"):
+            words = [f"{n} {w}" for n, w in ((up, "uploaded"), (gone, "removed from the phone (two copies exist)"), (failed, "not uploaded yet")) if n]
+            activity("phone", f"{data.get('device') or 'Phone'}: {', '.join(words) or data.get('error')}", by="phone", ok=not (failed or data.get("error")))
+        if up:
+            changed("the phone uploaded something new")
+            search_touched({"/Library/Camera", "/Library/Keep/_Inbox"})
 
 
 def read_status():
@@ -1168,7 +1189,7 @@ def ensure_browser(cfg):
             "web_proxy": True, "webdav_policy": "native_proxy", "down_proxy_url": "", "order_by": "name", "order_direction": "asc",
         }, token=token)
         log("browser: added the cloud accounts at /")
-    elif mine.get("driver") == "WebDav" and "Dragonfly" in (mine.get("remark") or "") and mine.get("addition") != addition:
+    elif mine.get("driver") == "WebDav" and "Dragonfly" in (mine.get("remark") or "") and not same_settings(mine.get("addition"), addition):
         mine["addition"] = addition
         ol_call("POST", "/api/admin/storage/update", mine, token=token)
         log("browser: updated the cloud accounts' address")
@@ -1176,6 +1197,7 @@ def ensure_browser(cfg):
     # the library are left out, so each photo is found once (under Library).
     wanted = {
         "search_index": "database_non_full_text",
+        "auto_update_index": "true",  # a folder you open brings its part of the index up to date
         "ignore_paths": "\n".join(f"/{r}/{cfg['root']}" for r in cfg["library"] + cfg["mirror"]),
         "site_title": "Dragonfly Files",
     }
@@ -1188,19 +1210,86 @@ def ensure_browser(cfg):
     if changed:
         ol_call("POST", "/api/admin/setting/save", changed, token=token)
         log("browser: settings:", ", ".join(i["key"] for i in changed))
-    if not read_state().get("indexedAt"):
-        index_browser(token)
     update_status("browser", {"ok": True, "checkedAt": iso()})
 
 
-def index_browser(token=None):
+def same_settings(saved, wanted):
+    """OpenList writes these settings back in its own order, with some of its own:
+    only a different value counts. Saving them again resets the file manager's connection."""
     try:
-        token = token or ol_login()
+        saved, wanted = json.loads(saved or "{}"), json.loads(wanted)
+    except ValueError:
+        return False
+    return all(saved.get(k) == v for k, v in wanted.items())
+
+
+SEARCH_EVERY = 7 * 86400
+SEARCH_TRIES = (600, 3600, 6 * 3600)
+
+
+def task_search(cfg):
+    """Keep the file manager's search index right: built once the accounts are being
+    served, renewed where files changed, and called ready only when it holds something."""
+    state = read_state()
+    search = state.get("search") or {}
+    token = ol_login()
+    progress = ol_call("GET", "/api/admin/index/progress", token=token) or {}
+    now = time.time()
+    if search.get("state") == "building":
+        if not progress.get("is_done"):
+            if now - search.get("startedAt", now) < 6 * 3600:
+                if progress.get("obj_count") != search.get("items"):
+                    update_state(search={**search, "items": progress.get("obj_count", 0)})
+                return
+            progress = {"error": "it took over six hours"}
+        items, error = progress.get("obj_count", 0), progress.get("error")
+        if items and not error:
+            log(f"search: ready, {items} files and folders")
+            update_state(search={"state": "ok", "items": items, "builtAt": now, "of": search.get("of")}, searchFails=0, searchRetryAt=None)
+            return
+        fails = state.get("searchFails", 0) + 1
+        why = error or "it found no files"
+        again = now + SEARCH_TRIES[fails - 1] if fails <= len(SEARCH_TRIES) else None
+        log(f"search: the index wasn't built: {why}")
+        update_state(search={"state": "failed", "message": why, "of": search.get("of")}, searchFails=fails, searchRetryAt=again)
+        return
+    of = sorted(n for n, a in (state.get("accounts") or {}).items() if a.get("state") in CONNECTED)
+    if search.get("state") == "failed" and not state.get("searchWanted") and search.get("of") == of:
+        if not state.get("searchRetryAt") or now < state["searchRetryAt"]:
+            return
+        due = True
+    else:
+        due = state.get("searchWanted") or not search.get("builtAt") or search.get("of") != of or now - search["builtAt"] > SEARCH_EVERY
+    if due:
+        if of != search.get("of"):
+            update_state(searchFails=0)
         ol_call("POST", "/api/admin/index/build", {}, token=token)
-        update_state(indexedAt=iso())
-        log("browser: rebuilding the search index")
-    except Exception as e:  # noqa: BLE001 - search is a nicety; the files are fine
-        log("browser: couldn't rebuild the search index:", e)
+        update_state(search={"state": "building", "items": 0, "startedAt": now, "of": of}, searchWanted=False, searchTouched=[])
+        log("search: building the index")
+        return
+    touched = state.get("searchTouched") or []
+    if touched and progress.get("is_done", True):
+        paths = existing_folders(token, touched)
+        update_state(searchTouched=[t for t in read_state().get("searchTouched") or [] if t not in touched])
+        if paths:
+            ol_call("POST", "/api/admin/index/update", {"paths": paths, "max_depth": 20}, token=token)
+
+
+def existing_folders(token, folders):
+    """These folders, or the nearest one above that still exists, freshly listed."""
+    sync_engine.forget_cache()
+    found = set()
+    for path in folders:
+        path = "/" + path.strip("/")
+        while path != "/":
+            try:
+                ol_call("POST", "/api/fs/list", {"path": path, "password": "", "page": 1, "per_page": 1, "refresh": True}, token=token, timeout=120)
+                break
+            except RuntimeError:  # it isn't there (any more)
+                path = os.path.dirname(path)
+        if path != "/":
+            found.add(path)
+    return sorted(p for p in found if not any(p.startswith(q + "/") for q in found))
 
 
 # ── Telegram inbox ─────────────────────────────────────────────────
@@ -1216,7 +1305,7 @@ def telegram_loop(cfg_ref):
     backoff = 5
     while True:
         try:
-            updates = tg_api("getUpdates", {"offset": offset, "timeout": 50, "allowed_updates": '["message","channel_post"]'}, timeout=70)
+            updates = tg_api("getUpdates", {"offset": offset, "timeout": 50, "allowed_updates": '["message","channel_post","callback_query"]'}, timeout=70)
             backoff = 5
         except urllib.error.HTTPError as e:
             if e.code in (401, 403, 404, 409):  # a wrong token, or another program reading this bot
@@ -1239,6 +1328,9 @@ def telegram_loop(cfg_ref):
             continue
         for update in updates:
             offset = update["update_id"] + 1
+            if update.get("callback_query"):
+                pressed(update["callback_query"])
+                continue
             msg = update.get("message") or update.get("channel_post") or {}
             if str((msg.get("chat") or {}).get("id")) != tg_chat():
                 continue  # only you: the chat install.sh connected
@@ -1249,11 +1341,65 @@ def telegram_loop(cfg_ref):
                 log("telegram:", e)
             if reply:
                 try:
-                    tg_api("sendMessage", {"chat_id": tg_chat(), "text": reply, "reply_to_message_id": msg.get("message_id", 0), "disable_web_page_preview": "true"})
+                    params = {"chat_id": tg_chat(), "text": reply, "reply_to_message_id": msg.get("message_id", 0), "disable_web_page_preview": "true"}
+                    if (msg.get("text") or "").split()[:1] and msg["text"].split()[0] in COMMANDS:
+                        params["reply_markup"] = keyboard(buttons_now())
+                    tg_api("sendMessage", params)
                 except Exception as e:  # noqa: BLE001
                     log("telegram: couldn't reply:", e)
         if updates:
             update_state(telegramOffset=offset)
+
+
+COMMANDS = ("/status", "/sync", "/check", "/pause", "/resume", "/stop")
+
+
+def buttons_now():
+    """What makes sense to press now."""
+    if files_control.running():
+        return [[("⏸ Pause", "pause"), ("⏹ Stop", "stop")], [("🔄 Status", "status")]]
+    if read_state().get("hold"):
+        return [[("▶️ Resume", "resume"), ("🔄 Status", "status")]]
+    return [[("🔁 Sync now", "sync"), ("⏸ Pause 1 h", "pause 1h"), ("⏸ Pause", "pause")], [("🔄 Status", "status")]]
+
+
+def command(text):
+    """A command or a pressed button, and the answer to it."""
+    word, _, rest = text.strip().lstrip("/").partition(" ")
+    rest = rest.strip()
+    by = "Telegram"
+    try:
+        if word == "status":
+            return status_text()
+        if word == "sync":
+            return files_control.sync(by)
+        if word == "check":
+            return files_control.check(by)
+        if word == "pause":
+            return files_control.pause(rest, by)
+        if word == "stop":
+            return files_control.stop(by)
+        if word in ("remove", "keep"):
+            return files_control.decide(rest, word, by)
+        if word == "resume":
+            # Your own pause first. A provider's refusal is never cleared along with it.
+            return files_control.resume(by) if read_state().get("hold") and not rest else files_control.carry_on(rest or None)
+    except files_control.Refusal as e:
+        return str(e)
+    return None
+
+
+def pressed(query):
+    """A button under one of the bot's messages, from your chat only."""
+    chat = str(((query.get("message") or {}).get("chat") or {}).get("id"))
+    if chat != tg_chat():
+        return
+    answer = command(str(query.get("data") or "")) or "That button is no longer used"
+    try:
+        tg_api("answerCallbackQuery", {"callback_query_id": query.get("id", ""), "text": answer[:190]})
+        tg_api("sendMessage", {"chat_id": chat, "text": answer[:4000], "disable_web_page_preview": "true", "reply_markup": keyboard(buttons_now())})
+    except Exception as e:  # noqa: BLE001
+        log("telegram: couldn't answer a button:", type(e).__name__)
 
 
 def message_file(msg):
@@ -1275,11 +1421,10 @@ def save_message(cfg, msg):
     if text in ("/start", "/help"):
         return ("Send or forward anything here and Dragonfly keeps it in Keep: photos, videos, files, "
                 "voice notes, links and notes. WhatsApp: Export chat, share the zip here (up to 20 MB). "
-                "/status shows the backup status, /resume carries on after a pause.")
-    if text == "/status":
-        return status_text()
-    if text.split()[0:1] == ["/resume"]:
-        return resume(" ".join(text.split()[1:]) or None)
+                "/status shows how it's going, /sync syncs now, /pause (30m, 1h, tonight, tomorrow) holds everything, "
+                "/resume carries on, /stop stops a running sync, /check says what the next one would do.")
+    if text.split()[0:1] and text.split()[0] in COMMANDS:
+        return command(text)
     accounts = read_state().get("accounts")
     if accounts is not None:
         if not in_state(cfg, accounts, "library", ("ok", "full")):
@@ -1325,6 +1470,9 @@ def save_message(cfg, msg):
         return "Nothing to keep in that message (stickers, polls and locations aren't saved)."
     status = read_status().get("telegram") or {}
     update_status("telegram", {"enabled": True, "lastSaved": iso(), "saved": int(status.get("saved", 0)) + len(saved)})
+    activity("telegram", "Kept from Telegram: " + ", ".join(saved), by="Telegram")
+    changed("something new from Telegram")
+    search_touched({f"/Library/{os.path.dirname(p)}" for p in saved})
     return "Kept: " + ", ".join(saved)
 
 
@@ -1338,12 +1486,34 @@ def forwarded_from(msg):
     return origin.get("sender_user_name") or (msg.get("forward_from") or {}).get("first_name")
 
 
+def sync_lines(mirror):
+    state, run = read_state(), sync_engine.read_run()
+    lines = []
+    if run.get("state") == "running":
+        line = f"Syncing now: {run.get('step')}, {run.get('files', 0)} of {run.get('totalFiles', 0)} files"
+        if run.get("totalBytes"):
+            line += f", {human(run.get('bytes', 0))} of {human(run['totalBytes'])}"
+        lines.append(line + (f", about {max(1, run['eta'] // 60)} min left" if run.get("eta") else ""))
+        lines += [f"  {os.path.basename(a['path'])}: {a['from']} → {a['to']} {a['percent']}%" for a in run.get("active", [])]
+    if mirror.get("lastRun"):
+        ended = "ok" if mirror.get("ok") else mirror.get("halted") and "not finished" or "failed"
+        lines.append(f"Last sync: {ended} {mirror['lastRun']}, {sync_engine.said(mirror)}" + (f" ({mirror['message']})" if mirror.get("message") and ended == "failed" else ""))
+    else:
+        lines.append("Last sync: none yet")
+    try:
+        at, why = sync_engine.next_sync(config(), state)
+        lines.append(f"Next sync: {datetime.fromtimestamp(at).strftime('%a %H:%M') if at else 'none'} ({why})")
+    except ConfigError:
+        pass
+    return lines
+
+
 def status_text():
     s = read_status()
     phone, mirror = s.get("phone") or {}, s.get("mirror") or {}
     lines = ["Dragonfly Files"]
     lines.append(f"Phone: last backup {phone.get('updatedAt', 'never')}" + (f", {phone.get('waitingToDelete', 0)} waiting to be removed" if phone.get("updatedAt") else ""))
-    lines.append(f"Mirror: {'ok' if mirror.get('ok') else 'failed' if mirror.get('lastRun') else 'not run yet'} {mirror.get('lastRun', '')}")
+    lines += sync_lines(mirror)
     rows = (s.get("accounts") or {}).get("list") or []
     bad = [a["name"] for a in rows if a["state"] not in ("ok", "full")]
     lines.append(f"Accounts: {len(rows) - len(bad)} of {len(rows)} connected")
@@ -1372,7 +1542,31 @@ def due_every(last, seconds, now=None):
 
 
 _webdav = {"process": None}
-_wake = threading.Event()  # the accounts changed: don't wait for the next minute
+_wake = threading.Event()  # don't wait for the next minute
+_accounts_changed = threading.Event()
+NUDGE = ".nudge"  # a command in another process wants the service to look now
+
+
+def wake():
+    _wake.set()
+    try:
+        with open(os.path.join(STATE_DIR, NUDGE), "w", encoding="utf-8"):
+            pass
+    except OSError:
+        pass
+
+
+def idle(seconds):
+    """Wait, but not longer than until someone asks for something."""
+    nudge = os.path.join(STATE_DIR, NUDGE)
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline and not _wake.wait(1) and not os.path.exists(nudge):
+        pass
+    _wake.clear()
+    try:
+        os.unlink(nudge)
+    except OSError:
+        pass
 
 
 def webdav_up():
@@ -1399,6 +1593,10 @@ def restart_webdav():
     p = _webdav["process"]
     if p and p.poll() is None:
         p.terminate()
+        try:
+            p.wait(20)
+        except subprocess.TimeoutExpired:
+            p.kill()
 
 
 def webdav_server(cfg):
@@ -1424,8 +1622,9 @@ def webdav_server(cfg):
             ["rclone", "--config", RCLONE_CONF, "serve", "webdav", f"{BROWSE}:", "--addr", WEBDAV_ADDR,
              "--user", WEBDAV_USER, "--pass", password, "--dir-cache-time", "5m",
              "--vfs-cache-mode", "writes", "--vfs-cache-max-size", cache, "--vfs-cache-max-age", "6h",
-             "--log-level", "NOTICE"],
-            env=env, stderr=subprocess.PIPE, text=True, errors="replace",
+             # Loopback only: the sync engine works through this process, which is signed in.
+             "--rc", "--rc-addr", sync_engine.RC_ADDR, "--log-level", "NOTICE"],
+            env={**env, "RCLONE_RC_USER": sync_engine.RC_USER, "RCLONE_RC_PASS": sync_engine.rc_password()}, stderr=subprocess.PIPE, text=True, errors="replace",
         )
         _webdav["process"] = p
         if rclone_env() != env:  # they changed while it started
@@ -1443,6 +1642,7 @@ def webdav_server(cfg):
         found = re.search(r'upstream "([^":]+):', last)
         if found and set_aside(cfg, found.group(1), rclone_reason(last, p.returncode)) in AWAY:
             use_accounts(cfg, read_state().get("accounts"))
+            _accounts_changed.set()
             _wake.set()
             continue
         reason = rclone_reason(last, p.returncode) if last else f"rclone exited ({p.returncode})"
@@ -1478,6 +1678,73 @@ def run_task(name, fn, *args):
         return None
 
 
+def after_a_restart():
+    """A sync was running when the service stopped: carry on once, not in a loop."""
+    run = sync_engine.read_run()
+    if run.get("state") != "running":
+        return
+    _write_json(os.path.join(STATE_DIR, "run.json"), {**run, "state": "stopped", "active": [], "speed": 0, "eta": None, "message": "the service restarted", "endedAt": iso()})
+    restarts = read_state().get("mirrorRestarts", 0) + 1
+    if run.get("mode") != "sync":
+        return
+    if restarts > 1:
+        log("sync: it was cut short twice; the next one is on its schedule")
+        update_state(mirrorAt=iso(), syncWanted=None)
+        return
+    update_state(mirrorRestarts=restarts, syncWanted={"by": "schedule", "why": "carrying on after a restart", "at": time.time()})
+
+
+def mind_the_pause(state):
+    """End your pause when its time comes, and remind you of one that lasts."""
+    hold = state.get("hold")
+    if not hold:
+        return
+    now = time.time()
+    if hold.get("until") and now >= hold["until"]:
+        files_control.resume("schedule")
+    elif not hold.get("until") and now - (hold.get("reminded") or hold["since"]) > 3 * 86400:
+        update_state(hold={**hold, "reminded": now})
+        notify(f"Dragonfly Files has been paused for {int((now - hold['since']) / 86400)} days: nothing is backed up or mirrored.", buttons=[[("▶️ Resume", "resume")]])
+
+
+def sync_step(cfg, name, fn):
+    """Run something of the engine, unless another process is at it."""
+    try:
+        with task_lock("mirror"):
+            return fn()
+    except Busy:
+        return None
+
+
+def allowed(task, state):
+    """May this background job run? Not while you paused everything, nor while it was
+    itself refused; and after an account refused a file, none that would contact it."""
+    if state.get("stopped") or state.get(f"{task}Paused") or state.get("refusedBy"):
+        return False
+    return not (state.get("hold") and task in ("organize", "health"))
+
+
+def syncing(cfg):
+    """Start what you asked for, or the sync that is due."""
+    state = read_state()
+    if state.get("stopped") or state.get("mirrorPaused"):
+        return
+    if state.get("checkWanted"):
+        update_state(checkWanted=None)
+        sync_step(cfg, "check", lambda: sync_engine.task_sync(cfg, mode="check", by=state["checkWanted"].get("by", "you")))
+        state = read_state()
+    if state.get("restoreWanted"):
+        want = state["restoreWanted"]
+        update_state(restoreWanted=None, trashChanged=time.time())
+        sync_step(cfg, "restore", lambda: sync_engine.task_sync(cfg, mode="restore", by=want.get("by", "you"), files=want["files"]))
+        update_state(trashChanged=time.time())
+        state = read_state()
+    at, why = sync_engine.next_sync(cfg, state)
+    if at and at <= time.time():
+        by = (state.get("syncWanted") or {}).get("by", "schedule")
+        sync_step(cfg, "sync", lambda: task_mirror(cfg, by=by, why=why))
+
+
 def serve():
     log(f"Dragonfly Files {VERSION}: starting")
     cfg_ref = [None]
@@ -1490,7 +1757,9 @@ def serve():
             update_status("config", {"ok": False, "message": str(e)})
             log("config:", e, "(checking again in 60s)")
             time.sleep(60)
-    cfg = cfg_ref[0]
+    cfg = _config["cfg"] = cfg_ref[0]
+    after_a_restart()
+    files_control.serve()
     use_keep()
     accounts, _ = refresh_accounts(cfg)
     publish_accounts(cfg, accounts)
@@ -1510,37 +1779,49 @@ def serve():
                 log("browser:", e)
         try:
             if state.get("stopped") and not os.path.exists(os.path.join(CONFIG_DIR, ".resume")):
-                _wake.wait(60)  # until you resume
+                idle(60)  # until you resume
                 continue
-            accounts, changed = refresh_accounts(cfg)
+            accounts, changed_now = refresh_accounts(cfg)
         except (RcloneError, ValueError, subprocess.TimeoutExpired) as e:
             log("accounts:", e)
-            changed = False
-        if changed:
+            changed_now = False
+        if changed_now:
             restart_webdav()
-        changed = changed or _wake.is_set()
-        _wake.clear()
-        if changed:
+        if changed_now or _accounts_changed.is_set():
+            _accounts_changed.clear()
             log("accounts: using", ", ".join(n for n, a in accounts.items() if a["state"] in CONNECTED) or "none")
             if not (read_status().get("mirror") or {}).get("ok"):
                 update_state(mirrorAt=None)  # it may work now
             if not (read_status().get("health") or {}).get("ok"):
                 update_state(healthAt=None)
-            state = read_state()
+        mind_the_pause(state)
+        state = read_state()
 
-        def due(task, when):
-            return when and not state.get(f"{task}Paused") and not state.get("stopped")
-
-        if has_remote(LIBRARY) and webdav_up():
-            if due("phone", due_every(state.get("phoneAt"), 1800)):
+        serving = has_remote(LIBRARY) and webdav_up()
+        if serving:
+            if allowed("phone", state) and due_every(state.get("phoneAt"), 1800):
                 run_task("phone", task_phone)
-            if due("organize", due_every(state.get("organizeAt"), cfg["organizeMinutes"] * 60)):
+            if allowed("organize", state) and due_every(state.get("organizeAt"), cfg["organizeMinutes"] * 60):
                 run_task("organize", task_organize, cfg)
-        if due("mirror", due_daily(state.get("mirrorAt"), cfg["mirrorHour"])):
-            run_task("mirror", task_mirror, cfg)
-        if due("health", due_every(state.get("healthAt"), cfg["healthDays"] * 86400)):
+            if allowed("server", state) and state.get("serverDirty") and due_every(state.get("serverAt"), 600 if state.get("serverFails") else 0):
+                run_task("server", send_server_file)
+        # Before any account is served, a sync can only say so: that is worth telling once a day.
+        ready = serving or not has_remote(BROWSE)
+        if ready:
+            syncing(cfg)
+        state = read_state()
+        # After the first sync: before it, the mirror is bound to differ.
+        if ready and allowed("health", state) and due_every(state.get("healthAt"), cfg["healthDays"] * 86400):
             run_task("health", task_health, cfg)
-        _wake.wait(60)
+        state = read_state()
+        if browser_ok_at and serving and webdav_up() and (allowed("search", state) or state.get("searchWanted")):
+            try:
+                task_search(cfg)
+            except Exception as e:  # noqa: BLE001 - search is a nicety; the files are fine
+                log("search:", e)
+        # Sooner while the accounts are about to be served, or the search index is being built.
+        soon = (has_remote(BROWSE) and not serving) or (read_state().get("search") or {}).get("state") == "building"
+        idle(5 if soon else 60)
 
 
 def one_shot(name):
@@ -1551,10 +1832,11 @@ def one_shot(name):
         return 0 if all(a["state"] in ("ok", "full") for a in accounts.values()) else 1
     if name == "organize":
         use_keep()
-    fn = {"mirror": task_mirror, "health": task_health, "organize": task_organize}[name]
+    fn = {"mirror": lambda c: task_mirror(c, by="you", why="you ran it by hand"), "health": task_health, "organize": task_organize}[name]
     with task_lock(name):
         result = fn(cfg)
-    update_state(**{f"{name}At": iso()})
+    if name != "mirror":
+        update_state(**{f"{name}At": iso()})
     print(json.dumps(result, indent=2))
     return 0 if result.get("ok", True) else 1
 
@@ -1577,8 +1859,8 @@ def main(argv):
         serve()
     elif cmd in ("accounts", "mirror", "health", "organize"):
         return one_shot(cmd)
-    elif cmd == "resume":
-        print(resume(argv[2] if len(argv) > 2 else None))
+    elif cmd in ("sync", "check", "pause", "stop", "resume"):
+        print(command(" ".join([cmd, *argv[2:]])))
     elif cmd == "status":
         print(json.dumps(read_status(), indent=2))
     elif cmd == "phone-config":
@@ -1609,8 +1891,14 @@ def main(argv):
     return 0
 
 
+# These two use this module, so they come once it's complete.
+import files_control  # noqa: E402
+import sync_engine  # noqa: E402
+
 if __name__ == "__main__":
+    import dragonfly_files  # the same module the other two use, not a second copy of it
+
     try:
-        sys.exit(main(sys.argv))
-    except (ConfigError, RcloneError, Busy) as err:
+        sys.exit(dragonfly_files.main(sys.argv))
+    except (dragonfly_files.ConfigError, dragonfly_files.RcloneError, dragonfly_files.Busy) as err:
         sys.exit(f"✗ {err}")
