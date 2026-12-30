@@ -44,9 +44,9 @@ func TestStatsFigures(t *testing.T) {
 	defer server.Close()
 	s := newServiceStats()
 	got, err := s.source(t.Context(), statsSource{Type: "prometheus", URL: server.URL, Items: []statsItem{
-		{Label: "served", Metric: "requests_total"}, {Label: "errors", Metric: "errors_total", Bad: true}, {Label: "memory", Metric: "vips_memory_bytes", Unit: "bytes"}, {Label: "gone", Metric: "nope"},
+		{Label: "served", Metric: "requests_total"}, {Label: "errors", Metric: "errors_total", Bad: true}, {Label: "memory", Metric: "vips_memory_bytes", Unit: "bytes"}, {Label: "gone", Metric: "nope"}, {Label: "failures", Metric: "none_yet", Bad: true},
 	}})
-	want := []figure{{Value: "1,284", Label: "served"}, {Value: "3", Label: "errors", Tone: "bad"}, {Value: "5.0", Unit: "MiB", Label: "memory"}, {Value: "—", Label: "gone"}}
+	want := []figure{{Value: "1,284", Label: "served"}, {Value: "3", Label: "errors", Tone: "bad"}, {Value: "5.0", Unit: "MiB", Label: "memory"}, {Value: "—", Label: "gone"}, {Value: "0", Label: "failures", Tone: "ok"}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("prometheus: %v %+v", err, got)
 	}

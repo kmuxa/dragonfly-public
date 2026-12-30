@@ -186,6 +186,24 @@ func TestDevCards(t *testing.T) {
 	}
 }
 
+func TestRelatedServicesShareAnIcon(t *testing.T) {
+	old := favicons
+	favicons = newFaviconFinder("")
+	favicons.pages["https://dev.example/"] = favicon{Icon: "https://dev.example/icon.svg", At: time.Now()}
+	t.Cleanup(func() { favicons = old })
+	services := []serverService{
+		{ID: "shop-dev", Label: "shop-dev", Group: "envy", URL: "https://dev.example/", Manifest: true},
+		{ID: "app", Label: "app", Group: "envy", Container: "shop-app-app-1", State: "running", Project: "shop-app", Compose: "app", Image: "shop-app:local"},
+		{ID: "other", Label: "other", Group: "envy", Manifest: true},
+	}
+	snap := &serverSnapshot{Services: services}
+	for _, c := range devView(devResponse{Environment: loadOthers(nil, snap)}, snap, nil).Groups[0].Small {
+		if got := strings.Contains(c.Icon.Src+"|"+c.Icon.Next, "https://dev.example/icon.svg"); got != (c.Name != "Other") {
+			t.Errorf("%s: %+v", c.Name, c.Icon)
+		}
+	}
+}
+
 func TestProtectedAppHasNoButtons(t *testing.T) {
 	resp, snap := devFixture()
 	for i := range resp.Environment.Services {
