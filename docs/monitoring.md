@@ -105,13 +105,13 @@ comma-separated, such as `slack,telegram`; set but blank turns them off. `config
 
 ## Others tab and server discovery
 
-Apps shows Live, Staging and Dev as tabs below the Open Gatus toolbar. Dev lists every
-Gatus check that is neither Live nor Staging, grouped by Gatus group: the server's own group first
+Apps shows Live, Staging and Dev as tabs. Dev lists every service on the server and every
+Gatus check that is neither Live nor Staging, by Gatus group: the server's own group first
 (`SERVER_NAME`), then other groups that discovered services name, then Dragonfly mirrors (Render,
 Modal, Koyeb from `config/gatus.yml`), then any group of your own.
 
 On a server ([recipe](../deploy/server/README.md)) the bridge discovers what runs there. It looks
-again every 30 seconds, and straight away after a stop or start from Top consumers:
+again every 30 seconds, and straight away after a stop or start from the page:
 
 - **Containers**, through the socket proxy (`DOCKER_PROXY_URL`): every running container, every
   container whose restart policy is `always`, `unless-stopped` or `on-failure`, and every container
@@ -123,7 +123,12 @@ again every 30 seconds, and straight away after a stop or start from Top consume
   the state of every manifest `unit` and the answer of every loopback `healthUrl`, which the
   container can't reach.
 
-Each row has at most one check, written to `server.yml` next to `deployments.yml`. The file is
+The services of one Compose project share a card, and so do services whose `svc.parent` label or
+manifest `parent` names another; a service with a manifest of its own has its own card. The main part
+is the one named like the project, else the one called `web`, `app`, `frontend`, `server` or `api`.
+[What a card shows](../deploy/server/README.md#what-a-card-shows) is in the server recipe.
+
+Each service has at most one check, written to `server.yml` next to `deployments.yml`. The file is
 rewritten only when its content changes, and Gatus reloads its config directory when that happens.
 
 - A non-loopback `healthUrl` (manifest) or `svc.health` (label) gets a 2-minute `[STATUS] == 200` check.
@@ -170,21 +175,25 @@ Existing mirror defaults (`DF_RENDER_URL`, `DF_MODAL_URL`, `DF_KOYEB_URL`) and d
   service operation. Sign-in HTTP 2xx can show OK, explicitly labelled as reachability only. HTTP 4xx is
   Unknown. Status website HTTP 5xx and network failures also leave health Unknown; sign-in reachability failures are labelled Error. Request latency measures that URL, not the whole provider.
 - Parent latency measures a scheduled Gatus HTTP check or the backend health request. Dependency latency
-  always comes from the backend. The dashboard uses 🟢 OK, 🟡 Degraded, 🔴 Error and ⚪ Unknown.
+  always comes from the backend. The dashboard shows OK, Degraded, Down or Unknown beside a coloured dot,
+  and for your own checks why one failed (`reason`), such as "HTTP 403" or "address not found".
 
 All bridge API (`7801`), gateway (`7802`), Gatus (`8082`) and Glance (`8080`) listeners remain on loopback. Google authentication and secure production cookies
 remain unchanged; only oauth2-proxy is exposed. It targets the gateway, which strips `/gatus` for
-Gatus requests and sends dashboard routes to Glance. The selective `/api/home/snapshots` route validates the Glance session against its `/home` page shell before returning cached Todo/GSE data; it does not forward browser requests to the private bridge listener.
+Gatus requests and sends dashboard routes to Glance. The selective `/api/home/snapshots` route validates the Glance session against its `/home` page shell before returning cached Todo/GSE data and the greeting row; it does not forward browser requests to the private bridge listener.
 The pinned frontend is built for `/gatus/`, including assets, API calls, badge images, charts,
-manifest and router navigation. Open Gatus on Apps requires Google login; the dashboard also
+manifest and router navigation. All checks on Apps requires Google login; the dashboard also
 retains Glance's password lock.
 
 Apps updates deployment content in place every minute and Platforms every five minutes while visible, skips overlapping requests,
 and resumes when a hidden tab becomes visible. Failed refreshes keep the previous measurements and
-show an explicit notice. Last checked is measurement age, not cache age; Gatus is the measurement
-source. Configured entries without results say Awaiting first check, and old results say Stale.
-Home's built-in local server-stats widget labels CPU, memory and root disk as runtime-visible values;
-these can describe the surrounding VM rather than container resource limits. The default Sigina appearance uses the clear, fixed, centred wolf photo with Slate text and translucent panels; the three gallery presets use solid backgrounds. Open Gatus sits at the right edge; its explanation is a tooltip on hover and keyboard focus, connected by `aria-describedby`.
+show an explicit notice. Parts you unfolded stay unfolded. Configured entries without results say
+Waiting for the first check, and old results say Stale.
+The bridge draws Home's first row, the Apps cards and the Platforms tiles (`bridge/ui/`, served to Glance
+from `/ui/` on the private port and escaped by Go's `html/template`). It reads the machine's CPU, memory,
+disk and temperature from `/proc` and `/sys`, which show the whole machine from inside a container; on a
+cloud host that is the surrounding virtual machine. The charts are an hour of one-minute samples that it
+keeps itself.
 
 See the [standalone Compose recipe](../deploy/gatus/README.md) for persistent storage, resource limits,
 SSH-tunnel access and backups. No host is selected or provisioned, and no remote switch is performed.
@@ -245,16 +254,26 @@ Provider fixtures in `bridge/testdata/status-*.json` capture Statuspage contract
 
 ## Themes
 
-Glance's native picker and theme cookie retain selections across navigation and refresh. Sigina is
-the default and a named preset: clear wolf photo, pale Slate text and lightly translucent panels,
-without a full-page overlay, gradient or blur. Teal City, Catppuccin Macchiato and Tucan use the exact
-[Glance gallery palettes](https://github.com/glanceapp/glance/blob/main/docs/themes.md), solid
-backgrounds and normal panels. Custom accents follow the selected primary color. All seven removed
-custom presets fall back to the Sigina default; native dark/light choices remain available.
-Changed CSS/JS asset URLs are versioned. Status words accompany colored indicators and keyboard
-focus has a visible outline.
+The picker at the top right offers six themes and remembers your choice in a cookie:
+
+| Theme | Key | Look |
+|---|---|---|
+| Wolf | `default` | near-black with the wolf photo; ice blue accent |
+| Midnight | `default-dark` | deep blue, a clear night sky; blue accent |
+| Aurora | `aurora` | dark green, northern lights; mint accent |
+| Dusk | `dusk` | plum, a violet sunset; pink accent |
+| Daylight | `default-light` | white panels over misty mountains; blue accent |
+| Paper | `paper` | warm paper, no photo; rust accent |
+
+Themes that no longer exist fall back to Wolf. `config/glance.yml` holds the few colours Glance needs for
+its picker; the full palettes are the colour roles at the top of `assets/dragonfly.css`, and everything on
+every page uses those roles. To change or add a theme, edit both, name it beside the picker rules, and
+check that text keeps a contrast of 4.5:1 on its panel over the brightest part of the photo.
+Status words accompany coloured dots, and keyboard focus has a visible outline. Bump the `?v=` of a
+changed CSS or JS file in `config/glance.yml`.
 
 Glance configuration follows the pinned [v0.8.6 RSS documentation](https://github.com/glanceapp/glance/blob/v0.8.6/docs/configuration.md#rss)
+[extension widgets](https://github.com/glanceapp/glance/blob/v0.8.6/docs/extensions.md)
 and [custom API templates](https://github.com/glanceapp/glance/blob/v0.8.6/docs/custom-api.md).
 Gatus [v5.37.0 configuration merging](https://github.com/TwiN/gatus/blob/v5.37.0/README.md#configuration)
 and result DTOs determine the scheduled status parser (duration is nanoseconds, converted to milliseconds).

@@ -63,6 +63,7 @@ COPY --from=gatus /out/gatus ./gatus
 COPY --from=gatus-web /src/LICENSE ./licenses/Gatus-LICENSE
 COPY build/GATUS-NOTICE.txt ./licenses/Gatus-NOTICE
 COPY build/LUCIDE-LICENSE.txt ./licenses/Lucide-LICENSE
+COPY build/INTER-LICENSE.txt ./licenses/Inter-LICENSE
 COPY --from=bridge /out/bridge ./bridge
 COPY entrypoint.sh ./
 COPY config/ ./config/

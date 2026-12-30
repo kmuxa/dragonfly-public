@@ -37,7 +37,7 @@
   function renderSnapshot(root, snapshot, key) {
     if (snapshot.notice) root.append(element("p", "color-subdue", snapshot.notice));
     if (snapshot.stale) root.append(element("p", "color-subdue", key === "todo" ? "Stale · showing the last complete task list." : "Stale · showing previous quotes."));
-    if (snapshot.measuredAt) root.append(element("p", "size-h6 color-subdue", `Snapshot ${new Date(snapshot.measuredAt).toLocaleString()}`));
+    if (snapshot.stale && snapshot.measuredAt) root.append(element("p", "size-h6 color-subdue", `Snapshot ${new Date(snapshot.measuredAt).toLocaleString()}`));
     const list = element("ul", key === "todo" ? "list list-gap-10 collapsible-container" : "list list-gap-10");
     if (key === "todo") {
       list.dataset.collapseAfter = "6";
@@ -98,6 +98,9 @@
         return [current, replacement];
       });
       replacements.forEach(([current, replacement]) => current.replaceWith(replacement));
+      const hero = document.querySelector("[data-df-hero]");
+      const next = snapshots.hero && new DOMParser().parseFromString(snapshots.hero, "text/html").querySelector("[data-df-hero]");
+      if (hero && next) { hero.replaceWith(next); tick(); }
       document.dispatchEvent(new Event("df:home-refreshed"));
       if (focusID) document.getElementById(focusID)?.focus({ preventScroll: true });
       window.scrollTo(scroll.x, scroll.y);
@@ -108,6 +111,18 @@
     } finally { refreshing = false; }
   }
 
+  // The greeting and the clocks follow the time where you are, without a request.
+  function tick() {
+    const now = new Date(), hour = now.getHours();
+    const set = (node, text) => { if (node && node.textContent !== text) node.textContent = text; };
+    set(document.querySelector("[data-df-greeting]"), hour < 5 ? "Good night" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening");
+    set(document.querySelector("[data-df-date]"), `${now.toLocaleDateString("en-GB", { weekday: "long" })} ${now.toLocaleDateString("en-GB", { day: "numeric", month: "long" })}`);
+    document.querySelectorAll("[data-df-zone]").forEach((node) => {
+      try { set(node, now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: node.dataset.dfZone })); } catch { /* a zone this browser lacks keeps the server's time */ }
+    });
+  }
+  setInterval(tick, 10_000);
+
   setInterval(refresh, interval);
   document.addEventListener("visibilitychange", () => refresh());
   // A first asynchronous snapshot can be loading. Re-render just these widgets
@@ -115,6 +130,7 @@
   const ready = new MutationObserver(() => {
     if (!document.body.classList.contains("page-columns-transitioned")) return;
     ready.disconnect();
+    tick();
     if ([...document.querySelectorAll("[data-df-snapshot]")].some((node) => node.textContent.includes("Loading snapshot"))) {
       setTimeout(() => refresh(true), 35_000);
     }

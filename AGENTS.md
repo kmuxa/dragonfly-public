@@ -19,11 +19,12 @@ It lives in `deploy/files/dragonfly_files.py` (account states, `pace`, `report`)
 Dragonfly is a Glance dashboard behind Google authentication. `entrypoint.sh` starts oauth2-proxy, Glance, and a Go calendar bridge in one container; only the proxy is externally accessible.
 
 - `config/glance.yml`: shared settings and page includes.
-- `config/pages/`: Home, Apps (`apps`), Platforms (`platforms`) and Files (`storage`, since `/files/` is the file manager; `entrypoint.sh` leaves it out when Files is off) YAML layouts. Apps shows Live, Staging and Dev as tabs; Dev rows carry container and native-service controls.
+- `bridge/ui/` and `bridge/ui.go`: the HTML of Home's first row, the Apps cards and the Platforms tiles, included by Glance as extension widgets; `apps.go` groups services into apps, `stats.go` reads their figures, `history.go` and `host.go` measure, `icons.go` finds icons. Every colour on every page comes from the roles at the top of `assets/dragonfly.css`.
+- `config/pages/`: Home, Apps (`apps`), Platforms (`platforms`) and Files (`storage`, since `/files/` is the file manager; `entrypoint.sh` leaves it out when Files is off) YAML layouts. Apps shows Live, Staging and Dev as tabs; Dev cards carry container and native-service controls.
 - `assets/`: dashboard CSS, branding images, and icons.
 - `bridge/`: independent Go module converting ICS feeds into JSON; calendar, provider, news, deployment, server-discovery, and container-control tests live in `*_test.go`, with fixtures in `testdata/`.
 - `config/monitoring.json`: non-secret provider inventory with example deployments (a user's own list goes in the Git-ignored `config/monitoring.local.json`, used instead when present), environment-specific deployments, dependency mappings, and news sources.
-- `Dockerfile`, `render.yaml`, and `deploy/`: container build and Render, Koyeb, and Modal deployment configuration; `install.sh` sets up and runs the dashboard on a server of your own from `deploy/server/`: it discovers every container, reads service manifests (`~/.config/services.d/*.json`), installs the `dragonfly-facts.timer` host timer (`deploy/server/facts.py`) for native services and `dragonfly-control.path` (`deploy/server/control.py`) to start, stop and restart them, and sets up Telegram alerts. Check it with `shellcheck -S warning install.sh`.
+- `Dockerfile`, `render.yaml`, and `deploy/`: container build and Render, Koyeb, and Modal deployment configuration; `install.sh` sets up and runs the dashboard on a server of your own from `deploy/server/`: it discovers every container, reads service manifests (`~/.config/services.d/*.json`), installs the `dragonfly-facts.timer` host timer (`deploy/server/facts.py`, tested by `test_facts.py`: `cd deploy/server && python3 -m unittest test_facts`) for native services and `dragonfly-control.path` (`deploy/server/control.py`) to start, stop and restart them, and sets up Telegram alerts. Check it with `shellcheck -S warning install.sh`.
 - `deploy/files/`: Dragonfly Files, opt in with `./install.sh --files` (compose profile `files`): `dragonfly_files.py` (the files-sync service: accounts and their pauses, schedule, Keep sorting, Telegram bot, OpenList setup and search index), `sync_engine.py` (compares and syncs the library and the mirror through the rclone that is already signed in), `files_control.py` (what the Files page, bot and commands ask of it, and its internal HTTP API), `whatsapp_export.py`, their `test_*.py`, the image's `Dockerfile`, and `phone/dragonfly-backup.sh` (Termux). The bridge's `files.go` serves the file browser at `/files/` and the Dev tab's Files line; `files_control.go` serves `/api/files/` for the Files page (`assets/files.js`, icons in `assets/files-icons.svg`) and reports what you change in the file manager. Guide: `docs/files.md`.
 
 ## Build, Test, and Development Commands
@@ -50,7 +51,7 @@ Use lowercase, hyphenated page filenames and slugs, such as `third-parties.yml`.
 
 Bridge tests use Go's `testing` and `net/http/httptest`; name files `*_test.go` and functions `TestXxx`. Cover recurrence, all-day dates, filtering, limits, and missing feeds when changing calendar behavior. No minimum coverage threshold is configured.
 
-For layout changes, run the container, inspect startup errors, and check desktop/mobile layouts and light/dark themes.
+For layout changes, run the container, inspect startup errors, and check desktop/mobile layouts and all six themes; `tests/*.cjs` (Playwright) check search, tabs, themes and overflow against a preview.
 
 ## Versioning
 

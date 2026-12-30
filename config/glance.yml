@@ -28,43 +28,67 @@ document:
   # Page metadata and versioned dashboard enhancements.
   head: |
     <script>document.documentElement.dataset.page = location.pathname.split('/').filter(Boolean)[0] || 'home'</script>
-    <script src="/assets/home-refresh.js?v=20261009-2" defer></script>
-    <script src="/assets/monitoring.js?v=20261219-1" defer></script>
-    <script src="/assets/service-search.js?v=20261219-1" defer></script>
+    <script>
+      // An icon that doesn't load gives way to the next in its list, then to a letter.
+      function dfIcon(img) {
+        const next = (img.dataset.next || '').split('|').filter(Boolean);
+        if (next.length) {
+          img.dataset.next = next.slice(1).join('|');
+          img.classList.toggle('df-flat', /simple-icons@|@mdi\//.test(next[0]));
+          img.src = next[0];
+          return;
+        }
+        const letter = document.createElement('span');
+        letter.className = 'df-ic df-letter';
+        letter.setAttribute('aria-hidden', 'true');
+        letter.textContent = img.dataset.letter || '?';
+        img.replaceWith(letter);
+      }
+    </script>
+    <script src="/assets/home-refresh.js?v=3.0.0" defer></script>
+    <script src="/assets/charts.js?v=3.0.0" defer></script>
+    <script src="/assets/monitoring.js?v=3.0.0" defer></script>
+    <script src="/assets/service-search.js?v=3.0.0" defer></script>
     <script src="/assets/files.js?v=20261230-3" defer></script>
 
 theme:
-  # Default and named Sigina share the observed dark Slate appearance.
-  background-color: 215 28 17
-  primary-color: 215 20 80
-  positive-color: 150 50 55
-  negative-color: 4 70 66
+  # Glance needs these for its picker and address bar; assets/dragonfly.css has
+  # each theme's full palette. This one is Wolf, the default; the picker's names
+  # are in the stylesheet too. default-dark and default-light replace Glance's own.
+  background-color: 240 6 5
+  primary-color: 207 100 78
+  positive-color: 153 60 53
+  negative-color: 0 100 71
   contrast-multiplier: 1.2
-  text-saturation-multiplier: 1
-  custom-css-file: /assets/dragonfly.css?v=20261230-2
+  custom-css-file: /assets/dragonfly.css?v=3.0.0
   presets:
-    sigina:
-      background-color: 215 28 17
-      primary-color: 215 20 80
-      positive-color: 150 50 55
-      negative-color: 4 70 66
-      contrast-multiplier: 1.2
-      text-saturation-multiplier: 1
-    # Exact palettes from Glance's docs/themes.md gallery.
-    teal-city:
-      background-color: 225 14 15
-      primary-color: 157 47 65
-      contrast-multiplier: 1.1
-    catppuccin-macchiato:
-      background-color: 232 23 18
-      contrast-multiplier: 1.2
-      primary-color: 220 83 75
-      positive-color: 105 48 72
-      negative-color: 351 74 73
-    tucan:
-      background-color: 50 1 6
-      primary-color: 24 97 58
-      negative-color: 209 88 54
+    default-dark: # Midnight
+      background-color: 222 42 9
+      primary-color: 216 99 71
+      positive-color: 153 60 53
+      negative-color: 0 90 71
+    aurora:
+      background-color: 170 34 7
+      primary-color: 171 77 64
+      positive-color: 142 62 60
+      negative-color: 0 90 72
+    dusk:
+      background-color: 276 34 10
+      primary-color: 331 71 80
+      positive-color: 153 55 58
+      negative-color: 0 92 72
+    default-light: # Daylight
+      light: true
+      background-color: 216 29 97
+      primary-color: 221 83 53
+      positive-color: 142 72 29
+      negative-color: 0 72 51
+    paper:
+      light: true
+      background-color: 40 45 94
+      primary-color: 18 69 39
+      positive-color: 115 36 35
+      negative-color: 4 76 40
 
 pages:
   - $include: pages/home.yml

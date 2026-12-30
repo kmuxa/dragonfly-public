@@ -12,53 +12,12 @@
           source: <p class="df-refresh-status size-h6 color-negative" role="status"></p>
 
         # Every provider, by category; the bridge sorts both A to Z.
-        - type: custom-api
+        - type: extension
           title: Platforms
           hide-header: true
           cache: 5m
-          url: http://127.0.0.1:7801/status
-          template: |
-            {{ define "df-service-row" }}
-            <div class="df-row">
-              <img class="df-row-icon {{ if findMatch "simple-icons|@mdi" (.String "iconUrl") }}df-row-icon-flat{{ end }}" src="{{ .String "iconUrl" }}" alt="" loading="lazy">
-              <div class="df-row-body">
-                <p class="color-highlight">{{ .String "label" }}</p>
-                <p class="size-h6">
-                  {{ $state := .String "state" }}
-                  {{ if eq $state "ok" }}🟢 OK{{ else if eq $state "minor" }}🟡 Degraded{{ else if or (eq $state "major") (eq $state "down") }}🔴 Error{{ else }}⚪ Unknown{{ end }}
-                  · {{ if .Bool "latencyAvailable" }}{{ .Int "latencyMs" }} ms{{ else }}—{{ end }}
-                </p>
-                {{ if eq (.String "measurementSource") "unconfigured" }}
-                <details class="size-h6 color-subdue"><summary>Not configured · setup</summary><p>{{ .String "description" }}</p></details>
-                {{ else }}<p class="size-h6 color-subdue">{{ .String "description" }}</p>{{ end }}
-                <p class="size-h6 color-subdue">{{ .String "measurementSource" }}{{ if .String "measurementUrl" }} · <a href="{{ .String "measurementUrl" }}" target="_blank" rel="noreferrer">Source</a>{{ end }}{{ if .Exists "measuredAt" }} · Last checked <span class="df-measurement-time" title="{{ .String "measuredAt" }}" {{ .String "measuredAt" | parseTime "rfc3339" | toRelativeTime }}></span>{{ if not (.Bool "fresh") }} · <strong>Stale</strong>{{ end }}{{ else if ne (.String "measurementSource") "unconfigured" }} · Awaiting first check{{ end }}</p>
-              </div>
-              <div class="df-row-links size-h6">
-                {{ if .String "signin" }}<a href="{{ .String "signin" }}" target="_blank" rel="noreferrer">Open</a>{{ else }}<span aria-disabled="true">Open</span>{{ end }}
-                {{ if .String "status" }}<a href="{{ .String "status" }}" target="_blank" rel="noreferrer">{{ .String "statusLabel" }}</a>{{ else }}<span aria-disabled="true">Status</span>{{ end }}
-              </div>
-            </div>
-            {{ end }}
-            {{ if ne .Response.StatusCode 200 }}
-            <p class="color-subdue">Provider monitoring is unavailable.</p>
-            {{ else }}
-            <div class="df-provider-section">
-            <p class="size-h6 color-subdue margin-bottom-10">Provider reports and labelled HTTP reachability checks · cached for five minutes. Latency measures the check request.</p>
-            <div class="df-monitor-columns">
-            {{ range $category := .JSON.Array "services" | unique "category" }}{{ $name := $category.String "category" }}{{ $wide := or (eq $name "Hosting & Compute") (eq $name "Databases") }}
-              <section class="{{ if $wide }}df-provider-wide{{ end }}">
-                <h3 class="size-h4 color-highlight margin-bottom-10">{{ $name }}</h3>
-                <ul class="list list-gap-14 list-with-separator {{ if $wide }}df-service-grid{{ end }}">
-                {{ range $.JSON.Array "services" }}{{ if eq (.String "category") $name }}
-                  <li id="df-provider-{{ .String "name" }}" data-df-search data-name="{{ .String "label" }}" data-context="Platforms · {{ .String "category" }}">{{ template "df-service-row" . }}</li>
-                {{ end }}{{ end }}
-                </ul>
-              </section>
-            {{ end }}
-            </div>
-            {{ if eq (len (.JSON.Array "services")) 0 }}<p class="color-subdue">No providers configured.</p>{{ end }}
-            </div>
-            {{ end }}
+          url: http://127.0.0.1:7801/ui/platforms
+          allow-potentially-dangerous-html: true
 
         - type: bookmarks
           title: Media

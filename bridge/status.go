@@ -29,6 +29,7 @@ type serviceStatus struct {
 	MeasuredAt        *time.Time `json:"measuredAt,omitempty"`
 	Fresh             bool       `json:"fresh"`
 	StatusLabel       string     `json:"statusLabel"`
+	Reason            string     `json:"reason,omitempty"` // why a check of yours failed, in a few words
 }
 
 const statusCacheTTL = 5 * time.Minute
@@ -94,6 +95,12 @@ func sortProviders(list []serviceStatus) {
 	})
 }
 func handleStatus(w http.ResponseWriter, _ *http.Request) {
+	selected, at := selectedStatus()
+	writeJSON(w, http.StatusOK, map[string]any{"services": selected, "cachedAt": at, "cacheSeconds": 300})
+}
+
+// selectedStatus is what Platforms shows, in its order, and when it was measured.
+func selectedStatus() ([]serviceStatus, time.Time) {
 	statusMu.Lock()
 	defer statusMu.Unlock()
 	all := statusSnapshot()
@@ -110,7 +117,7 @@ func handleStatus(w http.ResponseWriter, _ *http.Request) {
 		}
 	}
 	sortProviders(selected)
-	writeJSON(w, http.StatusOK, map[string]any{"services": selected, "cachedAt": statusAt, "cacheSeconds": 300})
+	return selected, statusAt
 }
 func handleProviderStatus(w http.ResponseWriter, r *http.Request) {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -315,6 +322,9 @@ func iconURL(spec string) string {
 	case "di":
 		return "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/" + name + ".svg"
 	case "sh":
+		if base, ok := strings.CutSuffix(name, ".png"); ok { // some have no SVG
+			return "https://cdn.jsdelivr.net/gh/selfhst/icons@main/png/" + base + ".png"
+		}
 		return "https://cdn.jsdelivr.net/gh/selfhst/icons@main/svg/" + name + ".svg"
 	case "mdi":
 		return "https://cdn.jsdelivr.net/npm/@mdi/svg@latest/svg/" + name + ".svg"

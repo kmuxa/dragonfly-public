@@ -38,6 +38,8 @@ if [ -z "${MONITORING_CONFIG:-}" ]; then
 fi
 export MONITORING_CONFIG
 export GATUS_CONFIG_PATH=/tmp/dragonfly-gatus
+# Check history. A server keeps it across updates; elsewhere it starts afresh.
+export GATUS_DB=${GATUS_DB:-/tmp/gatus.db}
 mkdir -p "$GATUS_CONFIG_PATH"
 cp "$CONFIG_DIR/gatus.yml" "$GATUS_CONFIG_PATH/providers.yml"
 cp "$CONFIG_DIR/gatus-runtime.yml" "$GATUS_CONFIG_PATH/runtime.yml"

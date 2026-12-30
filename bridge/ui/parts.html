@@ -1,0 +1,56 @@
+{{define "icon"}}{{if .Src}}<img class="df-ic{{if .Flat}} df-flat{{end}}{{if .Dark}} df-on-light{{end}}" src="{{.Src}}" alt="" data-next="{{.Next}}" data-letter="{{.Letter}}" onerror="dfIcon(this)">{{if .Dark}}<img class="df-ic df-on-dark" src="{{.Dark}}" alt="" data-letter="{{.Letter}}" onerror="dfIcon(this)">{{end}}{{else}}<span class="df-ic df-letter" aria-hidden="true">{{.Letter}}</span>{{end}}{{end}}
+
+{{define "chips"}}{{range .}}{{if .Link}}<a class="df-tally" href="{{.Link}}"><i class="df-dot df-dot-{{.Tone}}"></i>{{.Text}}</a>{{else}}<span class="df-tally"><i class="df-dot df-dot-{{.Tone}}"></i>{{.Text}}</span>{{end}}{{end}}{{end}}
+
+{{define "kpis"}}{{range .}}
+<div class="df-kpi" data-df-chart><span class="df-lb">{{.Label}}</span><b data-df-value data-kind="{{.Kind}}">{{.Value}}<small>{{if ne .Unit "%"}} {{end}}{{.Unit}}</small></b><span class="df-lb">{{.Note}}</span>
+{{if .HasBar}}<span class="df-meter" aria-hidden="true"><span style="width: {{.Bar}}%"></span></span>{{else}}{{spark .Spark .Kind .Top}}{{end}}</div>
+{{end}}{{end}}
+
+{{define "figures"}}<div class="df-figs df-figs-{{len .}}">{{range .}}<div class="df-fig{{if .Tone}} df-fig-{{.Tone}}{{end}}"><b>{{.Value}}{{if .Unit}}<small>{{if and (ne .Unit "%") (ne (slice .Unit 0 1) "/")}} {{end}}{{.Unit}}</small>{{end}}</b><span>{{.Label}}</span></div>{{end}}</div>{{end}}
+
+{{define "svg"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{.}}"/></svg>{{end}}
+
+{{define "actions"}}{{if or .Open .Status .Control}}
+<div class="df-acts{{if not .Control}} df-acts-2{{end}}">
+{{if .Open}}<a class="df-act" href="{{.Open}}" target="_blank" rel="noreferrer" aria-label="Open {{.Target}}">{{template "svg" "M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"}}Open</a>{{else}}<span class="df-act df-off" title="It has no web page">{{template "svg" "M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"}}Open</span>{{end}}
+{{if .Status}}<a class="df-act" href="{{.Status}}" target="_blank" rel="noreferrer" aria-label="{{.StatusLabel}} of {{.Target}}">{{template "svg" "M3 12h4l3-8 4 16 3-8h4"}}Status</a>{{else}}<span class="df-act df-off" title="Nothing checks it">{{template "svg" "M3 12h4l3-8 4 16 3-8h4"}}Status</span>{{end}}
+{{if .Control}}
+{{if .Metrics}}<a class="df-act" href="{{.Metrics}}" target="_blank" rel="noreferrer" aria-label="Metrics of {{.Target}}">{{template "svg" "M4 20V10M10 20V4M16 20v-7M21 20H3"}}Metrics</a>{{else}}<span class="df-act df-off" title="No metrics page for this one">{{template "svg" "M4 20V10M10 20V4M16 20v-7M21 20H3"}}Metrics</span>{{end}}
+{{if .Start}}<form method="post" action="{{.Start}}"><button type="submit" class="df-act df-act-start" aria-label="Start {{.Target}}">{{template "svg" "M8 5l11 7-11 7z"}}Start</button></form>
+{{else if .Stop}}<form method="post" action="{{.Stop}}"{{if gt .Confirm 1}} data-df-confirm="Stop all {{.Confirm}}?"{{end}}><button type="submit" class="df-act df-act-stop" aria-label="Stop {{.Target}}">{{template "svg" "M7 7h10v10H7z"}}<span>Stop</span></button></form>
+{{else}}<span class="df-act df-off" title="Can't be stopped here: {{.Reason}}">{{template "svg" "M7 7h10v10H7z"}}Stop</span>{{end}}
+{{if .Restart}}<form method="post" action="{{.Restart}}"><button type="submit" class="df-act" aria-label="Restart {{.Target}}">{{template "svg" "M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6"}}Restart</button></form>{{else}}<span class="df-act df-off">{{template "svg" "M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6"}}Restart</span>{{end}}
+{{if .Logs}}<a class="df-act" href="{{.Logs}}" target="_blank" rel="noreferrer" aria-label="Logs of {{.Target}}">{{template "svg" "M5 6h14M5 10h14M5 14h9M5 18h6"}}Logs</a>{{else}}<span class="df-act df-off" title="No logs page for this one">{{template "svg" "M5 6h14M5 10h14M5 14h9M5 18h6"}}Logs</span>{{end}}
+{{end}}
+</div>
+{{end}}{{end}}
+
+{{define "small-actions"}}{{if .Start}}<form method="post" action="{{.Start}}"><button type="submit" class="df-mini df-act-start" title="Start" aria-label="Start {{.Target}}">{{template "svg" "M8 5l11 7-11 7z"}}</button></form>{{end}}{{if .Logs}}<a class="df-mini" href="{{.Logs}}" target="_blank" rel="noreferrer" title="Logs" aria-label="Logs of {{.Target}}">{{template "svg" "M5 6h14M5 10h14M5 14h9M5 18h6"}}</a>{{end}}{{if .Restart}}<form method="post" action="{{.Restart}}"><button type="submit" class="df-mini" title="Restart" aria-label="Restart {{.Target}}">{{template "svg" "M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6"}}</button></form>{{end}}{{if .Stop}}<form method="post" action="{{.Stop}}"><button type="submit" class="df-mini df-act-stop" title="Stop" aria-label="Stop {{.Target}}">{{template "svg" "M7 7h10v10H7z"}}</button></form>{{end}}{{end}}
+
+{{define "parts"}}{{if .Parts}}
+<details class="df-parts" data-keep="{{.Anchor}}"{{if .Open}} open{{end}}><summary><span class="df-stack">{{range $i, $p := .Parts}}{{if lt $i 7}}{{template "icon" $p.Icon}}{{end}}{{end}}</span><span>{{.PartsLabel}}</span>{{template "svg" "M6 9l6 6 6-6"}}</summary>
+<ul>{{range .Parts}}<li{{if .Anchor}} id="{{.Anchor}}" data-df-search data-name="{{.Name}}" data-context="{{.Context}}"{{end}}>{{template "icon" .Icon}}<span class="df-part-name">{{.Name}}</span>{{if .CPU}}<span class="df-num">{{.CPU}}</span>{{end}}{{if .RAM}}<span class="df-num">{{.RAM}}</span>{{end}}<i class="df-dot df-dot-{{.Tone}}" title="{{.State}}"></i>{{if ne .Tone "ok"}}<span class="df-lb">{{.State}}</span>{{end}}{{if .Actions.Control}}<span class="df-minis">{{template "small-actions" .Actions}}</span>{{end}}</li>{{end}}</ul></details>
+{{end}}{{end}}
+
+{{define "site"}}
+<section class="df-app df-site{{if .Wide}} df-wide{{end}}" id="{{.Anchor}}" data-df-search data-name="{{.Name}}" data-context="{{.Context}}">
+<header>{{template "icon" .Icon}}<div class="df-app-name"><h3>{{.Name}}</h3><p><i class="df-dot df-dot-{{.Tone}}"></i>{{.State}}</p></div>{{if .HasLatency}}<b class="df-ms">{{.Latency}}<small> ms</small></b>{{end}}</header>
+{{if .Help}}<details class="df-help"><summary>How to set it up</summary><p>{{.Help}}</p></details>{{else if .Description}}<p class="df-lb">{{.Description}}</p>{{end}}
+{{if .Checks}}<div class="df-bars" role="img" aria-label="The latest {{len .Checks}} checks, oldest first">{{range .Checks}}<i class="{{if .}}df-up{{else}}df-down{{end}}"></i>{{end}}</div>{{end}}
+{{template "parts" .}}
+{{template "actions" .Actions}}
+</section>
+{{end}}
+
+{{define "app"}}
+<section class="df-app" id="{{.Anchor}}" data-df-search data-name="{{.Name}}" data-context="{{.Context}}">
+<header>{{template "icon" .Icon}}<div class="df-app-name"><h3>{{.Name}}</h3>{{if .Description}}<p title="{{.Description}}">{{.Description}}</p>{{end}}</div><div class="df-pills">{{range .Pills}}<span class="df-pill df-pill-{{.Tone}}"{{if .Title}} title="{{.Title}}"{{end}}>{{.Text}}</span>{{end}}</div></header>
+{{if .Figures}}{{template "figures" .Figures}}{{end}}
+{{with .Usage}}<div class="df-use"><div data-df-chart><span class="df-lb">CPU</span><b data-df-value data-kind="cpu">{{.CPU.Value}}<small>%</small></b>{{spark .Past.CPU "cpu" 4.0}}</div><div data-df-chart><span class="df-lb">RAM</span><b data-df-value data-kind="ram">{{.RAM.Value}}<small> {{.RAM.Unit}}</small></b>{{spark .Past.Mem "ram" .Top}}<span class="df-lb">{{.Cap}}</span></div></div>{{end}}
+{{if .Note}}<p class="df-note">{{.Note}}</p>{{end}}
+{{template "parts" .}}
+{{if or .Image .Digest}}<p class="df-image">{{.Image}} {{if .Digest}}<code title="{{.FullDigest}}">{{.Digest}}</code>{{end}}{{if .Since}} · {{.Since}}{{end}}</p>{{end}}
+{{template "actions" .Actions}}
+</section>
+{{end}}

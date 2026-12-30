@@ -1,0 +1,38 @@
+{{define "hero"}}
+<div class="df-hero-row" data-df-hero>
+<div class="df-hello"><h1 data-df-greeting>{{.Greeting}}</h1><p><span data-df-date>{{.Date}}</span>{{if .Next}} · next: {{.Next}}{{end}}</p>{{if .Zones}}<div class="df-zones">{{range .Zones}}<span>{{.Name}} <b data-df-zone="{{.Zone}}">{{.Time}}</b></span>{{end}}</div>{{end}}</div>
+{{template "kpis" .KPIs}}
+</div>
+{{end}}
+
+{{define "apps"}}
+<div class="df-environment">
+{{with .Flash}}<p class="df-flash {{if .OK}}df-flash-ok{{else}}df-flash-error{{end}}" role="status">{{.Message}}</p>{{end}}
+{{with .ControlError}}<p class="df-flash df-flash-error">Container control is unavailable: {{.}}. ./install.sh --status on the server says what's wrong.</p>{{end}}
+{{if .KPIs}}<div class="df-kpis">{{template "kpis" .KPIs}}</div>{{end}}
+<div class="df-tallies">{{template "chips" .Chips}}<a class="df-tally df-tally-link" href="/gatus/" title="Every check and its history">All checks ↗</a></div>
+{{with .Problem}}<p class="color-subdue">{{.}}</p>{{end}}
+{{$many := gt (len .Groups) 1}}
+{{range .Groups}}<section class="df-group">{{if or $many .Sites}}<h3 class="df-heading">{{.Label}}</h3>{{end}}
+<div class="df-cards">{{range .Cards}}{{if .Pills}}{{template "app" .}}{{else}}{{template "site" .}}{{end}}{{end}}</div>
+{{if .Small}}<div class="df-cards df-cards-small">{{range .Small}}{{if .Pills}}{{template "app" .}}{{else}}{{template "site" .}}{{end}}{{end}}</div>{{end}}</section>{{end}}
+{{with .Disk}}
+<div class="df-disk"><div class="df-disk-totals"><p class="color-highlight">Docker's disk space</p>
+{{if .MeasuredAt}}<p>Images {{.ImagesText}} · build cache {{.BuildCacheText}} · about {{.ReclaimableText}} can be freed</p><p class="df-lb">Measured {{$.DiskAgo}}{{if ne $.DiskAgo "now"}} ago{{end}}{{with .Error}} · the last try failed: {{.}}{{end}}</p>
+{{else if .Error}}<p class="color-negative">{{.Error}}</p>{{else}}<p class="df-lb">Measuring…</p>{{end}}</div>
+<details class="df-confirm"><summary class="df-btn">Free up space</summary><form method="post" action="/api/disk/prune"><p>Removes unused build cache and dangling images. Containers, their images and volumes stay.</p><button type="submit" class="df-btn df-btn-stop">Free it now</button></form></details></div>
+{{end}}
+</div>
+{{end}}
+
+{{define "platforms"}}
+<div class="df-provider-section">
+<div class="df-tallies">{{template "chips" .Chips}}</div>
+<div class="df-platforms">
+{{range .Groups}}<section class="df-group" style="--n: {{.Span}}"><h3 class="df-heading">{{.Label}}</h3><div class="df-tiles">
+{{range .Tiles}}<div class="df-app df-platform" id="{{.Anchor}}" data-df-search data-name="{{.Name}}" data-context="{{.Context}}">{{template "icon" .Icon}}<div class="df-app-name"><h4>{{if .Link}}<a href="{{.Link}}" target="_blank" rel="noreferrer">{{.Name}}</a>{{else}}{{.Name}}{{end}}</h4><p title="{{.Detail}}{{with .Checked}} · {{.}}{{end}}"><i class="df-dot df-dot-{{.Tone}}"></i>{{.State}}</p>{{if or (eq .Tone "warn") (eq .Tone "bad")}}<p class="df-detail">{{.Detail}}</p>{{end}}</div>{{if .HasLatency}}<b class="df-ms">{{.Latency}}<small> ms</small></b>{{end}}{{if .Status}}<a class="df-mini" href="{{.Status}}" target="_blank" rel="noreferrer" title="{{.StatusLabel}} page" aria-label="{{.StatusLabel}} page of {{.Name}}">{{template "svg" "M3 12h4l3-8 4 16 3-8h4"}}</a>{{end}}</div>
+{{end}}</div></section>{{end}}
+</div>
+{{if not .Groups}}<p class="color-subdue">No providers configured.</p>{{end}}
+</div>
+{{end}}

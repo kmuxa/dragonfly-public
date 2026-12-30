@@ -29,6 +29,8 @@ services:
       DOCKER_PROXY_URL: ${DOCKER_PROXY_URL-http://socket-proxy:2375}
       # Which containers were stopped from the dashboard, kept across restarts.
       CONTROL_STATE_FILE: /app/state/stopped.json
+      # The history of the checks, kept across updates.
+      GATUS_DB: /app/state/gatus.db
       # Start/Stop/Restart of native services: requests go to /control, which
       # dragonfly-control.path on the host acts on; answers come back in /facts.
       CONTROL_DIR: /control
@@ -59,6 +61,9 @@ services:
       - state:/app/state
       # Dragonfly Files' status (no secrets); empty unless Files is on.
       - files-state:/files-state:ro
+    labels:
+      # Built here, so no registry has it: Diun would be refused every day.
+      diun.enable: "false"
     networks:
       - monitor
       # Internal: reaches only the socket proxy, which lets in only "dragonfly".
@@ -78,7 +83,7 @@ services:
   # The only thing that touches the Docker socket. It accepts connections from
   # "dragonfly" alone, on an internal network with no route out and no published
   # port, and allows only the requests below: container list, inspect and stats,
-  # disk usage, start/stop/restart, and the build-cache and dangling-image prunes.
+  # image list, disk usage, start/stop/restart, and the build-cache and dangling-image prunes.
   # The bridge's tests check its client against these exact rules.
   socket-proxy:
     image: wollomatic/socket-proxy:1
@@ -93,7 +98,7 @@ services:
       - '-loglevel=info'
       - '-listenip=0.0.0.0'
       - '-allowfrom=dragonfly'
-      - '-allowGET=(/_ping|/v1\.[0-9]+/(containers/json|containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/(json|stats)|system/df))'
+      - '-allowGET=(/_ping|/v1\.[0-9]+/(containers/json|containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/(json|stats)|images/json|system/df))'
       - '-allowPOST=/v1\.[0-9]+/(containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/(start|stop|restart)|images/prune|build/prune)'
       - '-watchdoginterval=3600'
       - '-stoponwatchdog'
@@ -132,6 +137,9 @@ services:
       - ${FILES_CONFIG_DIR:-${HOME}/.config/dragonfly/files}:/config
       - files-state:/state
       - files-cache:/cache
+    labels:
+      diun.enable: "false" # built here: no registry has it
+      svc.parent: dragonfly-files # part of the Dragonfly Files card
     networks:
       - files
       - default # the way out, to your cloud accounts

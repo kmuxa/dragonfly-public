@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -21,10 +22,11 @@ type deploymentStatus struct {
 	GatusURL     string          `json:"gatusUrl,omitempty"`
 	Environment  string          `json:"environment"`
 	Group        string          `json:"group,omitempty"`
-	IconFallback string          `json:"iconFallback,omitempty"` // shown if iconUrl fails to load
+	Checks       []bool          `json:"checks,omitempty"` // the latest results, oldest first
 	Dependencies []serviceStatus `json:"dependencies"`
 	// Dev rows only: what it runs as, so /dev can add its controls.
 	container, serviceID, unit string
+	service                    *serverService
 	Control                    *rowControl `json:"control,omitempty"`
 }
 type deploymentEnvironment struct {
@@ -40,7 +42,27 @@ type gatusResult struct {
 	Success   bool      `json:"success"`
 	Duration  *int64    `json:"duration"` // Gatus serializes time.Duration in nanoseconds.
 	Timestamp time.Time `json:"timestamp"`
+	Status    int       `json:"status"`
+	Errors    []string  `json:"errors"`
 }
+
+// reason says why a check failed, in a few words; "" when it isn't clear.
+func (r gatusResult) reason() string {
+	text := strings.ToLower(strings.Join(r.Errors, " "))
+	for _, known := range []struct{ part, words string }{
+		{"no such host", "address not found"}, {"timeout", "no answer in time"}, {"deadline exceeded", "no answer in time"},
+		{"connection refused", "connection refused"}, {"certificate", "certificate problem"}, {"unreachable", "network unreachable"},
+	} {
+		if strings.Contains(text, known.part) {
+			return known.words
+		}
+	}
+	if r.Status >= 300 {
+		return fmt.Sprintf("HTTP %d", r.Status)
+	}
+	return ""
+}
+
 type gatusStatus struct {
 	Key     string        `json:"key"`
 	Name    string        `json:"name"`
@@ -53,13 +75,20 @@ var deploymentAt time.Time
 var deploymentCache []deploymentEnvironment
 
 func handleDeployments(w http.ResponseWriter, _ *http.Request) {
+	list := cachedDeployments()
+	deploymentMu.Lock()
+	defer deploymentMu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"environments": list, "cachedAt": deploymentAt, "cacheSeconds": 60})
+}
+
+func cachedDeployments() []deploymentEnvironment {
 	deploymentMu.Lock()
 	defer deploymentMu.Unlock()
 	if deploymentAt.IsZero() || time.Since(deploymentAt) >= deploymentCacheTTL {
 		deploymentCache = loadDeployments()
 		deploymentAt = time.Now()
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"environments": deploymentCache, "cachedAt": deploymentAt, "cacheSeconds": 60})
+	return deploymentCache
 }
 func loadDeployments() []deploymentEnvironment {
 	var gatus []gatusStatus
@@ -78,8 +107,36 @@ func loadDeployments() []deploymentEnvironment {
 		}
 	}
 	wg.Wait()
+	for i := range out {
+		sortDeployments(out[i].Services)
+	}
 	return append(out, loadOthers(gatus, currentServer()))
 }
+
+// sortDeployments puts deployments A to Z, and the dependencies of each.
+func sortDeployments(list []deploymentStatus) {
+	sort.SliceStable(list, func(i, j int) bool { return strings.ToLower(list[i].Label) < strings.ToLower(list[j].Label) })
+	for _, d := range list {
+		sort.SliceStable(d.Dependencies, func(i, j int) bool {
+			return strings.ToLower(d.Dependencies[i].Label) < strings.ToLower(d.Dependencies[j].Label)
+		})
+	}
+}
+
+// checks is the endpoint's latest results, oldest first.
+func (g gatusStatus) checks() []bool {
+	results := append([]gatusResult(nil), g.Results...)
+	sort.SliceStable(results, func(i, j int) bool { return results[i].Timestamp.Before(results[j].Timestamp) })
+	if len(results) > 30 {
+		results = results[len(results)-30:]
+	}
+	out := make([]bool, len(results))
+	for i, r := range results {
+		out[i] = r.Success
+	}
+	return out
+}
+
 func loadDeployment(environment string, d deploymentConfig, gatus []gatusStatus) deploymentStatus {
 	s := deploymentStatus{Kind: d.kind(), Featured: d.Featured, Environment: environment, Dependencies: []serviceStatus{}, serviceStatus: serviceStatus{Name: d.ID, Label: d.Label, IconURL: iconURL(d.Icon), SignIn: d.openURL(), Status: safeURL(os.Getenv(d.StatusEnv)), StatusLabel: "Status", State: "unknown", MeasurementSource: "unconfigured", Description: "Unconfigured: set " + d.URLEnv + " or " + d.HealthEnv}}
 	if d.checkURL() != "" {
@@ -98,6 +155,7 @@ func loadDeployment(environment string, d deploymentConfig, gatus []gatusStatus)
 				s.Status = s.GatusURL
 			}
 			applyGatusResult(&s.serviceStatus, endpoint, "HTTP")
+			s.Checks = endpoint.checks()
 		}
 	}
 	health := d.healthURL()
@@ -215,6 +273,9 @@ func applyGatusResult(s *serviceStatus, endpoint gatusStatus, check string) {
 	} else {
 		s.State = "down"
 		s.Description = "Scheduled " + check + " check failed"
+		if check == "HTTP" || check == "DNS" { // other checks ask the bridge itself
+			s.Reason = latest.reason()
+		}
 	}
 	if latest.Duration != nil && *latest.Duration >= 0 {
 		s.LatencyMs = *latest.Duration / int64(time.Millisecond)

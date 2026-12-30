@@ -1,8 +1,9 @@
-# Embedded dashboard listeners and ephemeral storage. The standalone recipe
+# Embedded dashboard listeners and storage. The entrypoint sets GATUS_DB: a
+# temporary file unless the host keeps one (deploy/server does). The standalone recipe
 # supplies its own runtime file; Gatus rejects duplicate scalar config keys.
 web:
   address: 127.0.0.1
   port: 8082
 storage:
   type: sqlite
-  path: /tmp/gatus.db
+  path: ${GATUS_DB}
