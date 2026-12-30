@@ -31,7 +31,7 @@ document:
     <script src="/assets/home-refresh.js?v=20261009-2" defer></script>
     <script src="/assets/monitoring.js?v=20261219-1" defer></script>
     <script src="/assets/service-search.js?v=20261219-1" defer></script>
-    <script src="/assets/files.js?v=20261230-2" defer></script>
+    <script src="/assets/files.js?v=20261230-3" defer></script>
 
 theme:
   # Default and named Sigina share the observed dark Slate appearance.

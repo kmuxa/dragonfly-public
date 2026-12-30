@@ -1133,7 +1133,7 @@ def task_phone():
             activity("phone", f"{data.get('device') or 'Phone'}: {', '.join(words) or data.get('error')}", by="phone", ok=not (failed or data.get("error")))
         if up:
             changed("the phone uploaded something new")
-            search_touched({"/Library/Camera", "/Library/Keep/_Inbox"})
+            search_touched({"/Library/Camera", "/Library/Keep/_Inbox", "/Library/On my phone"})
 
 
 def read_status():

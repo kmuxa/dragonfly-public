@@ -1,6 +1,7 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # Dragonfly Files on an Android phone, in Termux: back up the camera and the
-# Keep folder to your library (group A) over Wi-Fi, then free the phone.
+# Keep folder to your library (group A) over Wi-Fi, then free the phone. What is
+# in the "On my phone" folder is backed up too, and never removed.
 #
 #   dragonfly-backup setup     install what it needs, the hourly Wi-Fi job and the share handlers
 #   dragonfly-backup run       back up now (the job runs this)
@@ -19,11 +20,12 @@
 #   2. a mirror run on the server finished after that (the server writes
 #      .status/server.json to the library), so a second copy exists;
 #   3. it is older than KEEP_DAYS (30 by default);
-#   4. it hasn't changed since it was uploaded.
+#   4. it hasn't changed since it was uploaded;
+#   5. it is in the camera's folder or in Keep right now, not in "On my phone".
 # Settings: ~/.config/dragonfly-backup/config. See docs/files.md in Dragonfly.
 set -uo pipefail
 
-VERSION=2
+VERSION=3
 CONF_DIR="$HOME/.config/dragonfly-backup"
 DATA_DIR="$HOME/.local/share/dragonfly-backup"
 LEDGER="$DATA_DIR/ledger.tsv" # path, size, mtime, verified at, destination
@@ -35,11 +37,13 @@ SELF="$HOME/.local/bin/dragonfly-backup"
 REMOTE="dflibrary:"
 CAMERA_DIRS="/sdcard/DCIM/Camera"
 KEEP_DIR="/sdcard/Keep"
+STAY_DIR="/sdcard/DCIM/On my phone"
 KEEP_DAYS=30
 DELETE=1
 CHARGING_ONLY=0
 KEEP_FREE_MB=200 # left free in the library
 [[ -f $CONF_DIR/config ]] && . "$CONF_DIR/config"
+KEEP_DIR=${KEEP_DIR%/} STAY_DIR=${STAY_DIR%/}
 
 # Gentle with the providers: no second try after an error, few requests at once,
 # and three seconds between runs, since each one signs in.
@@ -77,6 +81,7 @@ write_default_config() {
 REMOTE="dflibrary:"                 # the library remote in ~/.config/rclone/rclone.conf
 CAMERA_DIRS="/sdcard/DCIM/Camera"   # space-separated; only the camera's own photos and videos
 KEEP_DIR="/sdcard/Keep"             # anything you put or share here is kept in the library (and leaves the phone too)
+STAY_DIR="/sdcard/DCIM/On my phone" # backed up, but never removed from the phone ("": no such folder)
 KEEP_DAYS=30                        # remove from the phone after this many days (once safe)
 DELETE=1                            # 0: never remove anything from the phone
 CHARGING_ONLY=0                     # 1: the hourly job waits for the charger too
@@ -90,6 +95,7 @@ setup() {
   mkdir -p "$DATA_DIR" "$HOME/.local/bin" "$HOME/bin" "$KEEP_DIR"
   write_default_config
   . "$CONF_DIR/config"
+  [[ -z $STAY_DIR ]] || mkdir -p "$STAY_DIR"
   if [[ $(realpath "$0") != "$(realpath "$SELF" 2>/dev/null)" ]]; then
     cp "$0" "$SELF"
   fi
@@ -134,6 +140,7 @@ Resume backup|resume'
     echo "! couldn't schedule the job: is the Termux:API app installed? https://f-droid.org/packages/com.termux.api/"
   grep -q '.local/bin' "$HOME/.bashrc" 2>/dev/null || echo 'export PATH="$HOME/.local/bin:$PATH"' >>"$HOME/.bashrc"
   echo "✓ share files or links to Termux (choose Edit for files) to keep them"
+  [[ -z $STAY_DIR ]] || echo "✓ move photos to \"${STAY_DIR##*/}\" ($STAY_DIR) to keep them on the phone"
   echo "✓ for home-screen buttons, install https://f-droid.org/packages/com.termux.widget/ and add its widget"
   echo "  Run the first backup now, with Termux open: dragonfly-backup run"
 }
@@ -150,11 +157,26 @@ camera_dest() { # name mtime
   fi
 }
 
-declare -A SEEN=()
+declare -A SEEN=() KNOWN=() # by path; and by name, for files you moved: when verified, and where it went
 load_ledger() {
   [[ -f $LEDGER ]] || return 0
-  local path size mtime _
-  while IFS=$'\t' read -r path size mtime _; do SEEN["$path|$size|$mtime"]=1; done <"$LEDGER"
+  local path size mtime rest
+  while IFS=$'\t' read -r path size mtime rest; do
+    SEEN["$path|$size|$mtime"]=1
+    KNOWN["${path##*/}|$size|$mtime"]=$rest
+  done <"$LEDGER"
+}
+
+# May it ever be removed? Only what is in the camera's folder or in Keep now, whatever
+# the ledger holds: not "On my phone", nor a folder that is no longer in the settings.
+removable() { # path
+  local dir
+  [[ -n $STAY_DIR && $1 == "$STAY_DIR"/* ]] && return 1
+  [[ -n $KEEP_DIR && $1 == "$KEEP_DIR"/* ]] && return 0
+  for dir in $CAMERA_DIRS; do
+    [[ ${1%/*} == "${dir%/}" ]] && return 0
+  done
+  return 1
 }
 
 run() {
@@ -175,9 +197,11 @@ run() {
   local started
   started=$(date +%s)
   local -A batch_src=() batch_dest=()
-  local n=0 uploaded=0 failed=0 deleted=0 waiting=0 nofit=0 room=-1 err="" key dest name size mtime rel src
+  local n=0 uploaded=0 failed=0 deleted=0 waiting=0 staying=0 nofit=0 room=-1 err="" key dest name size mtime rel src
   # 0. Nothing new and in touch today: don't sign in at all.
-  if [[ ${1:-} == --scheduled && -z $(find $CAMERA_DIRS "$KEEP_DIR" -type f ! -name '.*' -newer "$DATA_DIR/in-touch" -print -quit 2>/dev/null) &&
+  # (A file you move keeps its own time, but not the time it was last touched: -cnewer.)
+  if [[ ${1:-} == --scheduled && -z $(find $CAMERA_DIRS "$KEEP_DIR" ${STAY_DIR:+"$STAY_DIR"} -type f ! -name '.*' \
+    \( -newer "$DATA_DIR/in-touch" -o -cnewer "$DATA_DIR/in-touch" \) -print -quit 2>/dev/null) &&
     -n $(find "$DATA_DIR/in-touch" -mmin -720 2>/dev/null) ]]; then
     return 0
   fi
@@ -206,6 +230,12 @@ run() {
   add() { # src_dir rel dest abs
     size=$(stat -c %s -- "$4") mtime=$(stat -c %Y -- "$4")
     [[ -n ${SEEN["$4|$size|$mtime"]:-} ]] && return 0
+    # Backed up before you moved it between the camera and "On my phone": not again.
+    local known=${KNOWN["${4##*/}|$size|$mtime"]:-}
+    if [[ -n $known && $1 != "$KEEP_DIR" ]]; then
+      printf '%s\t%s\t%s\t%s\n' "$4" "$size" "$mtime" "$known" >>"$LEDGER"
+      return 0
+    fi
     if ((room >= 0)); then
       ((size <= room)) || { nofit=$((nofit + 1)); return 0; }
       room=$((room - size))
@@ -234,6 +264,13 @@ run() {
       [[ ${rel##*/} == .* ]] && continue
       add "$KEEP_DIR" "$rel" "Keep/_Inbox/$(date -d "@$(stat -c %Y -- "$f")" '+%Y-%m')" "$f"
     done < <(find "$KEEP_DIR" -type f -print0)
+  fi
+  if [[ -n $STAY_DIR && -d $STAY_DIR ]]; then
+    while IFS= read -r -d '' f; do
+      rel=${f#"$STAY_DIR"/}
+      [[ /$rel == */.* ]] && continue # hidden files and folders, such as .thumbnails
+      add "$STAY_DIR" "$rel" "On my phone" "$f"
+    done < <(find "$STAY_DIR" -type f -print0)
   fi
   # 2. Upload each batch, then keep a record of what rclone finds there.
   local id now
@@ -278,6 +315,11 @@ run() {
       cur_size=$(stat -c %s -- "$path") cur_mtime=$(stat -c %Y -- "$path")
       # Changed since: this record is stale (the new version gets its own).
       [[ $cur_size == "$size" && $cur_mtime == "$mtime" ]] || continue
+      if ! removable "$path"; then
+        staying=$((staying + 1))
+        printf '%s\t%s\t%s\t%s\t%s\n' "$path" "$size" "$mtime" "$verified" "$rest" >>"$tmp/ledger"
+        continue
+      fi
       if ((DELETE && verified < mirror_at && now - mtime >= KEEP_DAYS * 86400)); then
         if rm -f -- "$path"; then
           removed+=("$path"); deleted=$((deleted + 1)); continue
@@ -298,10 +340,10 @@ run() {
   free=$(df -B1 --output=avail /sdcard 2>/dev/null | tail -n 1 | tr -d ' ') || free=0
   jq -n --arg at "$(date -u +%FT%TZ)" --arg device "$(getprop ro.product.model 2>/dev/null || echo Android)" \
     --argjson uploaded "$uploaded" --argjson failed "$failed" --argjson deleted "$deleted" \
-    --argjson waiting "$waiting" --argjson keepDays "$KEEP_DAYS" --argjson free "${free:-0}" \
+    --argjson waiting "$waiting" --argjson staying "$staying" --argjson keepDays "$KEEP_DAYS" --argjson free "${free:-0}" \
     --argjson deleteOn "$DELETE" --arg error "$err" --arg version "$VERSION" \
     '{updatedAt: $at, device: $device, uploaded: $uploaded, failed: $failed, deleted: $deleted,
-      waitingToDelete: $waiting, keepDays: $keepDays, freeBytes: $free, deleteOn: ($deleteOn == 1),
+      waitingToDelete: $waiting, staying: $staying, keepDays: $keepDays, freeBytes: $free, deleteOn: ($deleteOn == 1),
       error: $error, version: $version}' |
     rclone rcat "${REMOTE}.status/phone.json" 2>>"$LOG" && ((failed == 0 && nofit == 0)) && touch -d "@$started" "$DATA_DIR/in-touch"
   # Keep the log short.
@@ -310,9 +352,14 @@ run() {
 }
 
 status() {
-  load_ledger
-  echo "Backed up and still on the phone: ${#SEEN[@]} file(s) (removed after $KEEP_DAYS days, once mirrored)"
-  echo "Remote: $REMOTE   camera: $CAMERA_DIRS   keep: $KEEP_DIR   remove: $( ((DELETE)) && echo on || echo off)"
+  local path stay=0 leave=0
+  if [[ -f $LEDGER ]]; then
+    while IFS=$'\t' read -r path _; do
+      if removable "$path"; then leave=$((leave + 1)); else stay=$((stay + 1)); fi
+    done <"$LEDGER"
+  fi
+  echo "Backed up and still on the phone: $leave file(s)$( ((DELETE)) && echo " (removed after $KEEP_DAYS days, once mirrored)"), and $stay that stay"
+  echo "Remote: $REMOTE   camera: $CAMERA_DIRS   keep: $KEEP_DIR   stay: ${STAY_DIR:-none}   remove: $( ((DELETE)) && echo on || echo off)"
   [[ ! -s $PAUSED ]] || echo "PAUSED: $(<"$PAUSED") (dragonfly-backup resume carries on)"
   [[ ! -e $HOLD ]] || echo "Paused by you (dragonfly-backup resume carries on)"
   [[ ! -s $SERVER_HOLD ]] || echo "Waiting: Files is paused on the dashboard"
@@ -327,5 +374,5 @@ case ${1:-run} in
   # Your own pause first: a provider's refusal is a separate, deliberate step.
   resume) if [[ -e $HOLD ]]; then rm -f "$HOLD"; else rm -f "$PAUSED"; fi; run ;;
   unschedule) unschedule ;;
-  *) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
