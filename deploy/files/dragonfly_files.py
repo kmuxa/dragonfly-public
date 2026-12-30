@@ -495,7 +495,7 @@ def report(what, reason, step):
     """Something was paused: say what, why and what to do. Once: callers pause only once."""
     log(f"paused: {what}: {reason}")
     notify(f"⏸ Dragonfly Files paused {what}\n\nWhy: {reason}\n\nNext: {step}\n\nNothing is tried again until you do. "
-           "Then send /resume here (or run ./install.sh --files on the server).")
+           "Then send /files_resume here (or run ./install.sh --files on the server).")
 
 
 def rclone(*args, data=None, timeout=None, ok_codes=(0,)):
@@ -799,7 +799,7 @@ def tell(news):
     if news:
         paused = any(n.startswith("⏸") for n in news)
         notify("Dragonfly Files\n\n" + "\n\n".join(news) + ("\n\nPaused accounts are left alone until you act. After that, "
-               "./install.sh --files signs in again, or /resume here tries once more." if paused else ""))
+               "./install.sh --files signs in again, or /files_resume here tries once more." if paused else ""))
 
 
 def settle(cfg, known, accounts, checked, news):
@@ -1301,6 +1301,7 @@ def telegram_loop(cfg_ref):
         update_status("telegram", {"enabled": False})
         return
     update_status("telegram", {**(read_status().get("telegram") or {}), "enabled": True})
+    offer_commands()
     offset = read_state().get("telegramOffset", 0)
     backoff = 5
     while True:
@@ -1342,7 +1343,7 @@ def telegram_loop(cfg_ref):
             if reply:
                 try:
                     params = {"chat_id": tg_chat(), "text": reply, "reply_to_message_id": msg.get("message_id", 0), "disable_web_page_preview": "true"}
-                    if (msg.get("text") or "").split()[:1] and msg["text"].split()[0] in COMMANDS:
+                    if (asked_for(msg.get("text")) or "").startswith("/files"):
                         params["reply_markup"] = keyboard(buttons_now())
                     tg_api("sendMessage", params)
                 except Exception as e:  # noqa: BLE001
@@ -1351,23 +1352,50 @@ def telegram_loop(cfg_ref):
             update_state(telegramOffset=offset)
 
 
-COMMANDS = ("/status", "/sync", "/check", "/pause", "/resume", "/stop")
+# The bot speaks for the whole server, so everything about files starts with /files.
+# What each one does here, and how Telegram's / menu describes it.
+COMMANDS = {
+    "/files": ("status", "Files: how syncing is going, with buttons"),
+    "/files_sync": ("sync", "Files: sync the library and the mirror now"),
+    "/files_check": ("check", "Files: what the next sync would do"),
+    "/files_pause": ("pause", "Files: pause syncing and the phone's backup (1h, tonight, tomorrow)"),
+    "/files_resume": ("resume", "Files: carry on syncing"),
+    "/files_stop": ("stop", "Files: stop the sync that is running"),
+}
+RENAMED = {"/status": "/files", "/sync": "/files_sync", "/check": "/files_check", "/pause": "/files_pause", "/resume": "/files_resume", "/stop": "/files_stop"}
+
+
+def asked_for(text):
+    """The /command a message starts with, without the bot's name (groups add it); or None."""
+    m = re.match(r"(/[a-z_]+)(@\w+)?(?=\s|$)", (text or "").strip())
+    return m.group(1) if m else None
+
+
+def offer_commands():
+    """Show the Files commands in Telegram's / menu. Ones you gave the bot yourself stay."""
+    try:
+        have = [{"command": c["command"], "description": c["description"]} for c in tg_api("getMyCommands")]
+        mine = [{"command": name[1:], "description": words} for name, (_, words) in COMMANDS.items()]
+        want = [c for c in have if c["command"] != "files" and not c["command"].startswith("files_")] + mine
+        if want != have:
+            tg_api("setMyCommands", {"commands": json.dumps(want)})
+    except Exception as e:  # noqa: BLE001 - a nicety: the commands work without it
+        log("telegram: couldn't list the commands:", type(e).__name__)
 
 
 def buttons_now():
     """What makes sense to press now."""
     if files_control.running():
-        return [[("⏸ Pause", "pause"), ("⏹ Stop", "stop")], [("🔄 Status", "status")]]
+        return [[("⏸ Pause syncing", "pause"), ("⏹ Stop this sync", "stop")], [("🔄 Files status", "status")]]
     if read_state().get("hold"):
-        return [[("▶️ Resume", "resume"), ("🔄 Status", "status")]]
-    return [[("🔁 Sync now", "sync"), ("⏸ Pause 1 h", "pause 1h"), ("⏸ Pause", "pause")], [("🔄 Status", "status")]]
+        return [[("▶️ Resume syncing", "resume"), ("🔄 Files status", "status")]]
+    return [[("🔁 Sync files now", "sync")], [("⏸ Pause syncing 1 h", "pause 1h"), ("⏸ Pause syncing", "pause")], [("🔄 Files status", "status")]]
 
 
-def command(text):
-    """A command or a pressed button, and the answer to it."""
-    word, _, rest = text.strip().lstrip("/").partition(" ")
+def command(text, by="Telegram"):
+    """What a button, a /files command or the command line asks for ("pause 1h"), and the answer."""
+    word, _, rest = text.strip().partition(" ")
     rest = rest.strip()
-    by = "Telegram"
     try:
         if word == "status":
             return status_text()
@@ -1389,12 +1417,18 @@ def command(text):
     return None
 
 
+def about_files(word, answer):
+    """In a chat about the whole server, say what an answer is about."""
+    return answer if not answer or word.startswith("status") else f"📁 Files: {answer}"
+
+
 def pressed(query):
     """A button under one of the bot's messages, from your chat only."""
     chat = str(((query.get("message") or {}).get("chat") or {}).get("id"))
     if chat != tg_chat():
         return
-    answer = command(str(query.get("data") or "")) or "That button is no longer used"
+    word = str(query.get("data") or "")
+    answer = about_files(word, command(word)) or "That button is no longer used"
     try:
         tg_api("answerCallbackQuery", {"callback_query_id": query.get("id", ""), "text": answer[:190]})
         tg_api("sendMessage", {"chat_id": chat, "text": answer[:4000], "disable_web_page_preview": "true", "reply_markup": keyboard(buttons_now())})
@@ -1419,12 +1453,18 @@ def message_file(msg):
 def save_message(cfg, msg):
     text = (msg.get("text") or msg.get("caption") or "").strip()
     if text in ("/start", "/help"):
-        return ("Send or forward anything here and Dragonfly keeps it in Keep: photos, videos, files, "
-                "voice notes, links and notes. WhatsApp: Export chat, share the zip here (up to 20 MB). "
-                "/status shows how it's going, /sync syncs now, /pause (30m, 1h, tonight, tomorrow) holds everything, "
-                "/resume carries on, /stop stops a running sync, /check says what the next one would do.")
-    if text.split()[0:1] and text.split()[0] in COMMANDS:
-        return command(text)
+        return ("This is your Dragonfly bot. It alerts you about your server, and looks after your files.\n\n"
+                "📥 Keep something: send or forward photos, videos, files, voice notes, links or notes here, and they go to Keep in "
+                "your library. For WhatsApp, export the chat and share the zip here (up to 20 MB).\n\n"
+                "📁 Files\n" + "\n".join(f"{name}: {words.removeprefix('Files: ')}" for name, (_, words) in COMMANDS.items()))
+    asked = asked_for(text)
+    if asked in COMMANDS:
+        word = COMMANDS[asked][0]
+        return about_files(word, command(f"{word} {' '.join(text.split()[1:])}"))
+    if asked in RENAMED:
+        return f"{asked} is now {RENAMED[asked]}, as this bot is for the whole server. Nothing was done."
+    if asked and text == text.split()[0]:
+        return f"I don't know {asked}. /help lists what I can do."
     accounts = read_state().get("accounts")
     if accounts is not None:
         if not in_state(cfg, accounts, "library", ("ok", "full")):
@@ -1432,7 +1472,7 @@ def save_message(cfg, msg):
         if room(cfg, accounts, "library") == 0:
             return "Not saved: the library accounts are full. Free some space or add an account, then send it again."
     if not webdav_up():
-        return "Not saved: the cloud accounts aren't being served right now (/status says why). Send it again later."
+        return "Not saved: the cloud accounts aren't being served right now (/files says why). Send it again later."
     month = datetime.now().strftime("%Y-%m")
     stamp = datetime.fromtimestamp(msg.get("date", time.time())).strftime("%Y-%m-%d %H%M%S")
     origin = forwarded_from(msg)
@@ -1707,7 +1747,7 @@ def mind_the_pause(state):
         files_control.resume("schedule")
     elif not hold.get("until") and now - (hold.get("reminded") or hold["since"]) > 3 * 86400:
         update_state(hold={**hold, "reminded": now})
-        notify(f"Dragonfly Files has been paused for {int((now - hold['since']) / 86400)} days: nothing is backed up or mirrored.", buttons=[[("▶️ Resume", "resume")]])
+        notify(f"Dragonfly Files has been paused for {int((now - hold['since']) / 86400)} days: nothing is backed up or mirrored.", buttons=[[("▶️ Resume syncing", "resume")]])
 
 
 def sync_step(cfg, name, fn):
@@ -1863,7 +1903,7 @@ def main(argv):
     elif cmd in ("accounts", "mirror", "health", "organize"):
         return one_shot(cmd)
     elif cmd in ("sync", "check", "pause", "stop", "resume"):
-        print(command(" ".join([cmd, *argv[2:]])))
+        print(command(" ".join([cmd, *argv[2:]]), by="the command line"))
     elif cmd == "status":
         print(json.dumps(read_status(), indent=2))
     elif cmd == "phone-config":

@@ -135,6 +135,37 @@ class RuleTest(Files):
             copies.append(self.sync()["copied"])
         self.assertEqual(copies, [1, 0, 0, 0])
 
+    def test_a_google_document_stays_the_original(self):
+        """rclone lists Google documents without a size and exports them when copied."""
+        self.write("Camera/a.jpg", b"a", age=1000)
+        self.sync()
+        self.write("Docs/plan.docx", b"exported", account="b1", age=1000)
+        self.write("Docs/old.docx", b"exported too", account="b1", age=1000)
+        real = engine.listing
+
+        def listing(name, root):
+            out = real(name, root)
+            return {p: {**f, "size": -1} if name == "b1" and p.endswith(".docx") else f for p, f in out.items()}
+        with mock.patch.object(engine, "listing", listing):
+            self.assertEqual(self.sync()["adopted"], 2)
+            for _ in range(2):  # its export has another size than it: nothing to do about that
+                r = self.sync()
+                self.assertEqual((r["copied"], r["adopted"], r["deleted"]), (0, 0, 0), r)
+            self.write("Docs/plan.docx", b"exported, edited in Drive", account="b1")
+            r = self.sync()
+            self.assertEqual((r["copied"], r["adopted"], r["deleted"]), (0, 1, 0), r)
+            where = self.under("library")["Docs/plan.docx"]
+            with open(self.library("Docs/plan.docx", where), "rb") as f:
+                self.assertEqual(f.read(), b"exported, edited in Drive")
+            self.assertEqual(self.sync()["adopted"], 0)
+            self.move("Docs/plan.docx", "Trips/plan.docx", account=where)  # it's moved in Drive, not replaced
+            r = self.sync()
+            self.assertEqual((r["moved"], r["copied"], r["deleted"], self.trashed()), (1, 0, 0, []), r)
+            self.assertEqual(self.under("mirror")["Trips/plan.docx"], "b1")
+            self.write("Trips/plan.docx", b"your own version", account=where)  # edited in the library: that counts
+            r = self.sync()
+            self.assertEqual((r["copied"], self.trashed()), (1, ["Trips/plan.docx"]), r)
+
     def test_files_elsewhere_are_left_alone(self):
         for n in ("a1", "b1"):
             with open(os.path.join(self.accounts[n], "mine.txt"), "w") as f:
@@ -250,6 +281,17 @@ class AskFirstTest(Files):
         plan = engine.read_plan()
         self.assertEqual((plan["copies"]["count"], plan["copies"]["sample"][0]["from"]), (1, "a1"))
         self.assertIsNone(df.read_state().get("mirrorAt"))
+        self.assertEqual(engine.read_manifest()["files"], {})  # only that the mirror was empty
+
+    def test_added_to_an_empty_mirror_after_a_check_needs_no_question(self):
+        engine.task_sync(self.cfg, mode="check", by="you")
+        self.write("Trips/a.jpg", b"a", account="b1")
+        r = self.sync()
+        self.assertEqual((r["ok"], r["adopted"], r["needs"]), (True, 1, []), r)
+        # With something there already, a check records nothing: it stays a question.
+        os.unlink(os.path.join(df.STATE_DIR, "manifest.json"))
+        self.write("Old/b.jpg", b"b", account="b1")
+        engine.task_sync(self.cfg, mode="check", by="you")
         self.assertIsNone(engine.read_manifest())
 
 
@@ -328,12 +370,12 @@ class ControlTest(Files):
     def test_resume_never_clears_a_refusal(self):
         df.update_state(accounts={"a1": {"state": "paused", "error": "403"}}, mirrorPaused="syncing: 403")
         control.pause()
-        self.assertIn("Still paused to protect", df.command("/resume"))
+        self.assertIn("Still paused to protect", df.command("resume"))
         state = df.read_state()
         self.assertEqual((state["hold"], state["mirrorPaused"], state["accounts"]["a1"]["state"]), (None, "syncing: 403", "paused"))
         with self.assertRaises(control.Refusal):
             control.sync()
-        self.assertIn("a1: tried once more", df.command("/resume"))  # the second, deliberate one
+        self.assertIn("a1: tried once more", df.command("resume"))  # the second, deliberate one
 
     def test_pause_until(self):
         now = datetime(2026, 12, 30, 17, 0)
@@ -394,6 +436,41 @@ class ControlTest(Files):
             df.pressed({"id": "q", "data": "pause 1h", "message": {"chat": {"id": 1}}})
         self.assertTrue(df.read_state()["hold"]["until"])
         self.assertIn("Resume", sent[1][1]["reply_markup"])
+        self.assertIn("Files: Paused", sent[1][1]["text"])
+
+    def test_telegram_commands_say_they_are_about_files(self):
+        say = lambda text: df.save_message(self.cfg, {"date": 1, "chat": {"id": 1}, "text": text})  # noqa: E731
+        self.assertIn("Files: Paused until", say("/files_pause 1h"))
+        self.assertIn("Files: Resumed", say("/files_resume@my_server_bot"))
+        self.assertIn("Dragonfly Files", say("/files"))
+        for name in df.COMMANDS:
+            self.assertIn(name, say("/help"))
+        self.assertIn("is now /files_pause", say("/pause"))  # the names of 2.4 do nothing by themselves
+        self.assertIn("don't know /filesync", say("/filesync"))
+        self.assertIsNone(df.read_state()["hold"])
+
+    def test_telegram_menu_keeps_other_commands(self):
+        have, sent = [{"command": "uptime", "description": "Yours"}, {"command": "files_old", "description": "Gone"}], []
+
+        def api(method, params=None, **k):
+            sent.append(method)
+            if method == "setMyCommands":
+                have[:] = json.loads(params["commands"])
+            return list(have)
+        with mock.patch.object(df, "tg_api", api):
+            df.offer_commands()
+            df.offer_commands()  # nothing new: nothing sent
+        self.assertEqual(sent, ["getMyCommands", "setMyCommands", "getMyCommands"])
+        self.assertEqual([c["command"] for c in have], ["uptime", *[n[1:] for n in df.COMMANDS]])
+        self.assertTrue(all(1 <= len(c["description"]) <= 256 for c in have))
+        with mock.patch.object(df, "tg_api", side_effect=OSError("no")) as refused:
+            df.offer_commands()
+        self.assertEqual(refused.call_count, 1)
+
+    def test_who_paused(self):
+        for run, by in ((lambda: df.main(["x", "pause", "1h"]), "the command line"), (lambda: df.command("pause"), "Telegram"), (control.pause, "you")):
+            run()
+            self.assertEqual((df.read_state()["hold"]["by"], df.read_activity("limit=1")["entries"][0]["by"]), (by, by))
 
     def test_the_api(self):
         port = free_port()

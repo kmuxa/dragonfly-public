@@ -332,6 +332,19 @@ def make_plan(cfg, accounts, sides, manifest, decisions=None, skip=None):
             else:
                 new[path] = {**f, "from": f["account"]}
             continue
+        if copy["size"] < 0:
+            # A Google document: it has no size, and the one in Drive is the original (the library
+            # holds an export of it). It's never replaced because its size "differs"; edited there,
+            # it's brought in again. Only a library file you changed yourself takes its place.
+            yours = m and (differs(m.get("mtime"), f["mtime"]) or m["size"] > 0 and f["size"] != m["size"])
+            if yours:
+                plan["copies"].append({"path": path, "from": f["account"], "size": max(0, f["size"]), "mtime": f["mtime"], "old": copy["account"]})
+                continue
+            if m and differs(m.get("mt"), copy["mtime"]) and accounts.get(f["account"], {}).get("state") == "ok":
+                plan["adopt"].append({"path": path, "from": copy["account"], "size": 0, "mt": copy["mtime"], "over": f["account"]})
+            keep[path] = {"size": f["size"], "mtime": f["mtime"], "from": f["account"], "to": copy["account"], "mt": m.get("mt") if m else copy["mtime"]}
+            plan["inBoth"] += 1
+            continue
         changed = f["size"] >= 0 and f["size"] != copy["size"]
         if m and not changed:
             changed = differs(m.get("mtime"), f["mtime"])
@@ -350,7 +363,7 @@ def make_plan(cfg, accounts, sides, manifest, decisions=None, skip=None):
             keep[path] = m
             plan["unseen"] += 1
         elif m:
-            gone[path] = {**copy, "mtime": m.get("mtime"), "from": m.get("from"), "size": m["size"] if m["size"] == copy["size"] else -1}
+            gone[path] = {**copy, "mtime": m.get("mtime"), "from": m.get("from"), "size": m["size"] if copy["size"] in (m["size"], -1) else -1}
         elif manifest is None or path in unknown_before:
             unknown.append(path)
         else:
@@ -373,7 +386,7 @@ def make_plan(cfg, accounts, sides, manifest, decisions=None, skip=None):
     emptied = [n for n in cfg["library"] if n in sides and not sides[n] and sum(m.get("from") == n for m in known.values()) >= 20]
     if trash and (len(trash) > cfg["maxDelete"] or emptied):
         choice = _choice(needs, decisions, "removals", trash,
-                         f"{', '.join(emptied)} shows none of its files any more" if emptied else f"more than maxDelete ({cfg['maxDelete']})")
+                         f"{', '.join(emptied)} shows none of its files any more" if emptied else f"more than {cfg['maxDelete']} at once")
         if choice != "remove":
             if choice == "keep":
                 plan["adopt"] += [{"path": t["path"], "from": t["account"], "size": t["size"], "mt": mir[t["path"]]["mtime"]} for t in trash]
@@ -400,7 +413,7 @@ def make_plan(cfg, accounts, sides, manifest, decisions=None, skip=None):
         free = free_space(cfg, accounts, group, sides)
         fits = []
         for c in plan[key]:
-            c["to"] = pick(free, c["size"], c.get("old"))
+            c["to"] = c.get("over") or pick(free, c["size"], c.get("old"))
             if c["to"]:
                 fits.append(c)
             else:
@@ -622,7 +635,10 @@ class Work:
                     self.count["failed"] += 1
                     self.run.did(c["do"], c["path"], c["from"], name, c["size"], error="it isn't there after copying; tried again next time")
                     continue
-                self.manifest["files"][c["path"]]["mt" if c["do"] == "copy" else "mtime"] = f["mtime"]
+                entry = self.manifest["files"][c["path"]]
+                entry["mt" if c["do"] == "copy" else "mtime"] = f["mtime"]
+                if not c["size"]:  # a Google document's size is known once it's exported
+                    entry["size"] = max(0, f["size"])
         self.remember(None, None, now=True)
 
 
@@ -682,6 +698,10 @@ def sync(cfg, run, accounts, state, result, mode, by):
     save_plan(plan)
     result["needs"] = [{k: n[k] for k in ("kind", "sig", "count", "why")} for n in plan["needs"]]
     if mode == "check":
+        # Nothing in the mirror yet: remember that, so what you add to it from now on is
+        # known to be new, and is brought into the library without asking.
+        if not before and not plan["mirrorFiles"] and all(r in sides for r in df.in_state(cfg, accounts, "mirror", ("ok", "full", *df.AWAY)) if accounts[r].get("everOk")):
+            write_manifest(manifest)
         result["ok"] = True
         return
     work = run.work = Work(cfg, run, manifest, {**free_space(cfg, accounts, "mirror", sides), **free_space(cfg, accounts, "library", sides)})
@@ -816,7 +836,8 @@ def finish(run, result, state, started, mode, halted, touched):
         title = {"sync": "Sync", "restore": "Restore"}[mode]
         ended = "finished" if result["ok"] else "paused" if halted == "pause" else "stopped" if halted else "failed"
         text = f"{title} {ended}: {words}" + (f" · {result['message']}" if result.get("message") and not halted else "")
-        df.activity("sync", text, by=run.doc["by"], ok=bool(result["ok"] or halted), files=run.files, seconds=result["seconds"])
+        df.activity("sync", text, by=run.doc["by"], ok=bool(result["ok"] or halted), files=run.files, seconds=result["seconds"],
+                    mode=mode, ended=ended, count=run.work.count if run.work else {})
     if touched:
         df.search_touched(f"/Library/{d}".rstrip("/") for d in touched)
     run.doc["message"] = result.get("message") or words
