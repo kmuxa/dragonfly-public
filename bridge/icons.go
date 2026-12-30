@@ -64,7 +64,14 @@ func flatIcon(url string) bool {
 	return strings.Contains(url, "/simple-icons@") || strings.Contains(url, "/@mdi/")
 }
 
-func imageName(image string) string { return path.Base(imageRepo(image)) }
+// imageName is the last part of an image's name; "" when Docker only gives its
+// id, as it does once the tag has moved to a newer build.
+func imageName(image string) string {
+	if image == "" || strings.HasPrefix(image, "sha256:") {
+		return ""
+	}
+	return path.Base(imageRepo(image))
+}
 
 // iconList is every candidate, best first.
 func iconList(explicit string, names []string, image, page string, parent []string) []string {
@@ -86,14 +93,14 @@ func iconList(explicit string, names []string, image, page string, parent []stri
 	}
 	found := false
 	for _, n := range append(append([]string{}, names...), imageName(image)) {
-		if n != "" && n != "." && !found {
+		if n != "" && !found {
 			found = known(n)
 		}
 	}
 	if page != "" {
 		add(favicons.icon(page))
 	}
-	if name := imageName(image); image != "" && !found {
+	if name := imageName(image); name != "" && !found {
 		add("di:" + name)
 	}
 	for _, n := range names {
