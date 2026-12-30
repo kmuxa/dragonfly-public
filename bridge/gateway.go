@@ -89,7 +89,7 @@ func newGateway(glance, gatus, logs *url.URL, ctl *containerControl, files *file
 			}
 			w.Header().Set("Cache-Control", "no-store")
 			// Forms carry the page's Origin; anything else is a cross-site request.
-			if origin := strings.ToLower(r.Header.Get("Origin")); ctl.origin == "" || origin != ctl.origin {
+			if !fromDashboard(r, ctl.origin) {
 				http.Error(w, "Refused: this request did not come from the dashboard", http.StatusForbidden)
 				return
 			}
@@ -224,9 +224,18 @@ func newGateway(glance, gatus, logs *url.URL, ctl *containerControl, files *file
 			}
 			files.serve(w, r)
 		})
+		// The Files page asks every few seconds: the session check is remembered.
+		mux.HandleFunc("GET /api/files/{name}", func(w http.ResponseWriter, r *http.Request) { files.serveControl(w, r, sessions.ok) })
+		mux.HandleFunc("POST /api/files/{name}", func(w http.ResponseWriter, r *http.Request) { files.serveControl(w, r, session) })
 	}
 	mux.Handle("/", proxy(glance, ""))
 	return mux
+}
+
+// fromDashboard: a change must carry the dashboard's own Origin; anything else
+// is a cross-site request.
+func fromDashboard(r *http.Request, origin string) bool {
+	return origin != "" && strings.ToLower(r.Header.Get("Origin")) == origin
 }
 
 // sessionCache remembers a passed Glance session check for a short while, so a

@@ -58,26 +58,9 @@
                   <div class="df-files-head">
                     <h3 class="size-h3 color-highlight">Files</h3>
                     <span class="df-pill {{ if eq $fstate "ok" }}df-pill-ok{{ else if eq $fstate "bad" }}df-pill-bad{{ else if eq $fstate "warn" }}df-pill-warn{{ else }}df-pill-idle{{ end }}">{{ if eq $fstate "ok" }}OK{{ else if eq $fstate "bad" }}Error{{ else if eq $fstate "warn" }}Attention{{ else }}Waiting{{ end }}</span>
-                    <a class="df-action" href="{{ .JSON.String "files.url" }}" target="_blank" rel="noreferrer">Open file manager ↗</a>
+                    <a class="df-action" href="/storage">Open the Files page</a>
                   </div>
-                  <p class="size-h6 color-subdue margin-bottom-10">{{ .JSON.String "files.summary" }}{{ with .JSON.String "files.updatedAt" }} · status from <span {{ . | parseTime "rfc3339" | toRelativeTime }}></span> ago{{ end }}</p>
-                  <ul class="df-files-lines list size-h6">
-                    {{ range .JSON.Array "files.lines" }}{{ $s := .String "state" }}
-                    <li><span class="df-files-dot">{{ if eq $s "ok" }}🟢{{ else if eq $s "bad" }}🔴{{ else if eq $s "warn" }}🟡{{ else }}⚪{{ end }}</span> <strong class="color-highlight">{{ .String "label" }}</strong> · {{ .String "text" }}{{ with .String "at" }} · <span class="color-subdue" title="{{ . }}" {{ . | parseTime "rfc3339" | toRelativeTime }}></span> <span class="color-subdue">ago</span>{{ end }}</li>
-                    {{ end }}
-                  </ul>
-                  {{ if gt (len (.JSON.Array "files.spaces")) 0 }}
-                  <div class="df-meters df-files-meters size-h6">
-                    {{ range .JSON.Array "files.spaces" }}<span>{{ .String "label" }}</span><span class="df-meter" aria-hidden="true"><span style="width: {{ .Int "bar" }}%"></span></span><span class="df-meter-text">{{ .String "text" }}</span>{{ end }}
-                  </div>
-                  {{ end }}
-                  {{ if gt (len (.JSON.Array "files.accounts")) 0 }}
-                  <details class="size-h6 df-files-accounts"><summary>Accounts</summary>
-                    <div class="df-meters">
-                      {{ range .JSON.Array "files.accounts" }}<span>{{ if .Bool "ok" }}🟢{{ else }}🔴{{ end }} {{ .String "name" }} <span class="color-subdue">{{ .String "group" }}</span></span><span class="df-meter" aria-hidden="true"><span style="width: {{ .Int "bar" }}%"></span></span><span class="df-meter-text">{{ .String "text" }}</span>{{ end }}
-                    </div>
-                  </details>
-                  {{ end }}
+                  <p class="size-h6 color-subdue">{{ .JSON.String "files.summary" }}{{ with .JSON.String "files.updatedAt" }} · status from <span {{ . | parseTime "rfc3339" | toRelativeTime }}></span> ago{{ end }}</p>
                 </section>
                 {{ end }}
                 {{ $services := .JSON.Array "environment.services" }}{{ $label := .JSON.String "environment.label" }}{{ $metrics := .JSON.String "metricsUrl" }}

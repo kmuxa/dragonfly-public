@@ -286,14 +286,61 @@ html[data-scheme="light"] .df-search input { color-scheme: light; }
   .df-ct-actions .df-btn { min-height: 40px; padding: 6px 14px; }
 }
 
-/* Dragonfly Files on Apps › Dev: status lines, space per group, accounts. */
+/* Dragonfly Files on Apps › Dev: one line and a link to its page. */
 .df-files { padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--color-separator); }
 .df-files-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 6px; }
 .df-files-head .df-action { margin-left: auto; }
-.df-files-lines { display: grid; gap: 6px; margin-bottom: 10px; }
-.df-files-lines li { overflow-wrap: anywhere; }
-.df-files-dot { font-size: 0.85em; }
-.df-files-meters { max-width: 720px; margin-bottom: 8px; }
-.df-files-accounts summary { cursor: pointer; margin-bottom: 6px; }
-.df-files-accounts .df-meters { max-width: 720px; }
 @media (max-width: 600px) { .df-files-head .df-action { margin-left: 0; } }
+
+/* ── The Files page (config/pages/storage.yml, files.js) ─────────── */
+.df-storage { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
+.df-storage > .df-wide, .df-storage > .df-now { grid-column: 1 / -1; }
+.df-storage > .df-flash { margin: 0; }
+.df-storage p { margin-block: 4px; overflow-wrap: anywhere; }
+.df-stack { display: grid; gap: 20px; }
+.df-card { min-width: 0; padding: 18px 20px; border: 1px solid var(--color-separator); border-radius: var(--border-radius); background: var(--color-widget-background); }
+.df-card .color-subdue { color: color-mix(in srgb, var(--color-text-subdue) 60%, var(--color-text-highlight)); }
+.df-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 8px; }
+.df-card-head > .df-ct-actions, .df-card-head > .df-action { margin-left: auto; margin-top: 0; }
+.df-card summary { cursor: pointer; }
+.df-card li { overflow-wrap: anywhere; }
+.df-now { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+.df-progress { margin-block: 10px; }
+.df-progress .df-meter { display: block; height: 12px; }
+.df-transfers { display: grid; gap: 6px; margin-block: 10px; }
+.df-transfers li { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) minmax(60px, 1fr) auto; gap: 4px 14px; align-items: center; }
+.df-file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.df-menu { position: relative; }
+.df-menu summary { list-style: none; }
+.df-menu summary::-webkit-details-marker { display: none; }
+.df-menu-list { position: absolute; right: 0; top: calc(100% + 6px); z-index: 10; display: grid; gap: 4px; min-width: 230px; padding: 8px; border: 1px solid var(--color-separator); border-radius: 8px; background: var(--color-background); box-shadow: 0 8px 24px #0005; }
+.df-btn[aria-busy="true"], .df-btn:disabled { opacity: .55; cursor: default; }
+.df-tab[aria-pressed="true"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 30%, transparent); }
+.df-list { display: grid; gap: 6px; margin-block: 8px; max-height: 340px; overflow-y: auto; }
+.df-needs { display: grid; gap: 14px; }
+.df-needs li + li { padding-top: 14px; border-top: 1px solid var(--color-separator); }
+.df-flow { display: flex; flex-wrap: wrap; gap: 20px; }
+.df-side { flex: 1 1 220px; min-width: 0; }
+.df-side ul { display: grid; gap: 10px; margin-top: 8px; }
+.df-arrow { align-self: center; font-size: 2rem; color: var(--accent); }
+.df-account { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.df-account .df-meter { flex: 1 0 100%; }
+.df-activity { display: grid; gap: 10px; max-height: 560px; overflow-y: auto; }
+.df-activity > li { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 10px; }
+.df-schedule { display: grid; gap: 12px; }
+.df-trash label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; cursor: pointer; }
+.df-rules { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 8px 20px; margin-block: 12px; }
+.df-rules dt { color: var(--color-text-highlight); }
+.df-rules dd { margin: 0; }
+.df-card .df-find-results .df-list { max-height: 420px; }
+@media (max-width: 900px) {
+  .df-storage { grid-template-columns: minmax(0, 1fr); }
+  .df-arrow { flex-basis: 100%; text-align: center; transform: rotate(90deg); }
+}
+@media (max-width: 600px) {
+  .df-card { padding: 14px; }
+  .df-card-head > .df-ct-actions, .df-card-head > .df-action { margin-left: 0; }
+  .df-menu-list { right: auto; left: 0; }
+  .df-transfers li { grid-template-columns: minmax(0, 1fr) auto; }
+  .df-activity > li, .df-rules { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}

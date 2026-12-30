@@ -1,0 +1,15 @@
+# Files: syncing, what waits for you, activity, space and trash of Dragonfly
+# Files (docs/files.md). Its address is /storage because /files/ is the file
+# manager. entrypoint.sh leaves this page out when Files is off. files.js fills
+# it in and keeps it current through the gateway's /api/files/ routes.
+- name: Files
+  slug: storage
+  width: wide
+
+  columns:
+    - size: full
+      widgets:
+        - type: html
+          hide-header: true
+          source: |
+            <div id="df-storage" class="df-storage"><p class="color-subdue">Loading…</p><noscript><p>This page needs JavaScript. The file manager is at <a href="/files/">/files/</a>.</p></noscript></div>

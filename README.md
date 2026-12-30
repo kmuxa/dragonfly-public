@@ -152,9 +152,9 @@ manifest names a `unit` get the same buttons, carried out on the host by `dragon
 `--status`, `--update`, `--telegram` and `--remove` cover the rest. See [deploy/server](deploy/server/README.md).
 
 **Dragonfly Files (optional):** `./install.sh --files` backs up your Android phone's camera and the
-things you choose to keep to free cloud accounts over Wi‑Fi. It mirrors them nightly from one group
+things you choose to keep to free cloud accounts over Wi‑Fi. It keeps a second copy, mirrored from one group
 of accounts to another, keeps every account active with a monthly check, and puts every account in
-one searchable file manager at `/files/`. Its status shows under **Apps › Dev › Files**. Nothing is
+one searchable file manager at `/files/`. The **Files** page shows and controls syncing. Nothing is
 stored on the server. See [docs/files.md](docs/files.md).
 
 **Version:** every page's footer shows the running version, `VERSION` plus the git commit it was

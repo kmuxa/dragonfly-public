@@ -31,6 +31,7 @@ document:
     <script src="/assets/home-refresh.js?v=20261009-2" defer></script>
     <script src="/assets/monitoring.js?v=20261219-1" defer></script>
     <script src="/assets/service-search.js?v=20261219-1" defer></script>
+    <script src="/assets/files.js?v=20261230-1" defer></script>
 
 theme:
   # Default and named Sigina share the observed dark Slate appearance.
@@ -40,7 +41,7 @@ theme:
   negative-color: 4 70 66
   contrast-multiplier: 1.2
   text-saturation-multiplier: 1
-  custom-css-file: /assets/dragonfly.css?v=20261219-2
+  custom-css-file: /assets/dragonfly.css?v=20261230-1
   presets:
     sigina:
       background-color: 215 28 17
@@ -69,3 +70,4 @@ pages:
   - $include: pages/home.yml
   - $include: pages/apps.yml
   - $include: pages/platforms.yml
+  - $include: pages/storage.yml

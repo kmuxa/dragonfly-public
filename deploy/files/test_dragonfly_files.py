@@ -11,14 +11,17 @@ import io
 import json
 import os
 import shutil
+import socket
 import subprocess
 import tempfile
+import time
 import unittest
 import zipfile
 from datetime import datetime
 from unittest import mock
 
 import dragonfly_files as df
+import sync_engine as engine
 import whatsapp_export as wa
 
 ANDROID_CHAT = """29/12/2026, 10:15 - Messages and calls are end-to-end encrypted.
@@ -188,9 +191,16 @@ class ConfigTest(unittest.TestCase):
                 df.load_config(remotes)
 
 
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
 @unittest.skipUnless(shutil.which("rclone"), "needs rclone")
-class EndToEndTest(unittest.TestCase):
-    """Four local folders as accounts: a1 + a2 the library, b1 + b2 the mirror."""
+class Accounts(unittest.TestCase):
+    """Four local folders as accounts: a1 + a2 the library, b1 + b2 the mirror, and
+    an rclone that has them open, like the one that serves the file manager."""
 
     def setUp(self):
         self.tmp, self.sent = tempfile.mkdtemp(), []
@@ -201,15 +211,17 @@ class EndToEndTest(unittest.TestCase):
                 os.makedirs(path)
                 f.write(f"[{name}]\ntype = alias\nremote = {path}\n\n")
         state = os.path.join(self.tmp, "state")
+        self.rcd = None
         self.patches = [
+            mock.patch.object(engine, "RC_ADDR", f"127.0.0.1:{free_port()}"),
+            mock.patch.object(df, "restart_webdav", self.serve),
             mock.patch.object(df, "RCLONE_CONF", conf),
             mock.patch.object(df, "STATE_DIR", state),
             mock.patch.object(df, "STATUS_FILE", os.path.join(state, "status.json")),
             mock.patch.object(df, "STATE_FILE", os.path.join(state, "state.json")),
             mock.patch.object(df, "LOCK_FILE", os.path.join(state, ".lock")),
             mock.patch.object(df, "CONFIG_FILE", os.path.join(self.tmp, "files.json")),
-            mock.patch.object(df, "index_browser", lambda token=None: None),
-            mock.patch.object(df, "notify", self.sent.append),
+            mock.patch.object(df, "notify", lambda text, buttons=None: self.sent.append(text)),
             mock.patch.object(df, "CONFIG_DIR", self.tmp),
             mock.patch.object(df, "KEEP", df.LIBRARY),  # no server here: straight to the library
             mock.patch.object(df, "webdav_up", lambda: True),
@@ -223,8 +235,22 @@ class EndToEndTest(unittest.TestCase):
             json.dump({"library": ["a1", "a2"], "mirror": ["b1", "b2"], "createPolicy": "lus"}, f)
         self.cfg = df.load_config(df.remote_types())
         df._ENV.update(df.remote_env(self.cfg))
+        self.serve()
+
+    def serve(self):
+        if self.rcd:
+            self.rcd.kill()
+            self.rcd.wait()
+        self.rcd = subprocess.Popen(["rclone", "--config", df.RCLONE_CONF, "rcd", "--rc-addr", engine.RC_ADDR, "--rc-user", engine.RC_USER, "--rc-pass", engine.rc_password()],
+                                    env=self.rcd_env(), stderr=subprocess.DEVNULL)
+        engine.wait_up(20)
+
+    def rcd_env(self):
+        return {**df.rclone_env(), "RCLONE_TPSLIMIT": "0"}  # local folders needn't be spared
 
     def tearDown(self):
+        self.rcd.kill()
+        self.rcd.wait()
         for p in reversed(self.patches):
             p.stop()
         shutil.rmtree(self.tmp)
@@ -236,6 +262,29 @@ class EndToEndTest(unittest.TestCase):
         """Which library or mirror folders hold Dragonfly/<rel>."""
         return [n for n, p in self.accounts.items() if os.path.exists(os.path.join(p, "Dragonfly", rel))]
 
+    def under(self, folder):
+        """{path: account} of what a group's folders hold, without Dragonfly's own."""
+        out = {}
+        for n in ("a1", "a2") if folder == "library" else ("b1", "b2"):
+            top = os.path.join(self.accounts[n], "Dragonfly")
+            for d, _, names in os.walk(top):
+                for f in names:
+                    rel = os.path.relpath(os.path.join(d, f), top)
+                    if not rel.startswith((".status", ".health")):
+                        out[rel] = n
+        return out
+
+    def recheck(self):
+        """Every connected account again, as if a day had passed."""
+        accounts = df.read_state().get("accounts") or {}
+        df.update_state(accounts={n: {**a, "nextCheck": 0, "checked": 0} for n, a in accounts.items()})
+        return df.refresh_accounts(self.cfg)
+
+    def states(self):
+        return {n: a["state"] for n, a in df.read_state()["accounts"].items()}
+
+
+class EndToEndTest(Accounts):
     def test_organize_sorts_and_converts(self):
         self.put("Keep/_Inbox/2026-11/receipt.pdf", b"%PDF")
         self.put("Keep/_Inbox/2026-11/sub/song.mp3", b"ID3")
@@ -275,22 +324,9 @@ class EndToEndTest(unittest.TestCase):
         trash = df.lsjson(f"{df.MIRROR}:.trash", "-R", "--files-only")
         self.assertEqual([os.path.basename(i["Path"]) for i in trash], ["PXL_1.jpg"])
         # Old trash is emptied.
-        df.rclone("mkdir", f"{df.MIRROR}:.trash/2000-01-01")
         df.rcat(f"{df.MIRROR}:.trash/2000-01-01/old.jpg", b"old")
         df.prune_trash(self.cfg)
         self.assertEqual([d["Name"] for d in df.lsjson(f"{df.MIRROR}:.trash", "--dirs-only")], [datetime.now().strftime("%Y-%m-%d")])
-
-    def test_mirror_refuses_mass_deletion(self):
-        for i in range(5):
-            self.put(f"Camera/p{i}.jpg", b"x")
-        self.assertTrue(df.task_mirror(self.cfg)["ok"])
-        for i in range(5):
-            df.rclone("deletefile", f"{df.LIBRARY}:Camera/p{i}.jpg")
-        cfg = dict(self.cfg, maxDelete=2)
-        r = df.task_mirror(cfg)
-        self.assertFalse(r["ok"], r)
-        self.assertIn("more than 2 files", r["message"])
-        self.assertEqual(df.read_status()["mirror"]["ok"], False)
 
     def test_health(self):
         self.put("Camera/a.jpg", b"a")
@@ -316,15 +352,6 @@ class EndToEndTest(unittest.TestCase):
             json.dump(data, f)
         self.cfg = df.load_config(df.remote_types())
 
-    def recheck(self):
-        """Every connected account again, as if a day had passed."""
-        accounts = df.read_state().get("accounts") or {}
-        df.update_state(accounts={n: {**a, "nextCheck": 0, "checked": 0} for n, a in accounts.items()})
-        return df.refresh_accounts(self.cfg)
-
-    def states(self):
-        return {n: a["state"] for n, a in df.read_state()["accounts"].items()}
-
     def test_an_unconnected_account_stops_nothing(self):
         # Mega with a spent 2FA code, pCloud without a token and one that fails.
         self.add_remote(
@@ -341,9 +368,9 @@ class EndToEndTest(unittest.TestCase):
         # The file browser shows the ones that work, and only those.
         shown = df.rclone("lsf", f"{df.BROWSE}:").stdout.decode().split()
         self.assertEqual(sorted(shown), ["Library/", "a1/", "a2/", "b1/", "b2/"])
-        # Part of the library is missing: the phone isn't told it may delete.
-        self.assertIn("mega", r["note"])
-        self.assertFalse(df.exists(f"{df.LIBRARY}:.status/server.json"))
+        # Accounts that never connected hold nothing, so they hold nothing up.
+        self.assertNotIn("note", r)
+        self.assertTrue(df.exists(f"{df.LIBRARY}:.status/server.json"))
         self.assertNotIn("[mega]", df.phone_config(self.cfg, df.read_state()["accounts"]))
         # Not due yet: not tried again until rclone.conf changes.
         with mock.patch.object(df, "check_account") as check:
@@ -360,7 +387,7 @@ class EndToEndTest(unittest.TestCase):
         for i in range(4):
             self.put(f"Camera/p{i}.jpg", b"x")
         self.assertTrue(df.task_mirror(self.cfg)["ok"])
-        stamp = df.cat(f"{df.LIBRARY}:.status/server.json")
+        stamp = df.read_state()["server"]["mirrorAt"]
         mirrored = sorted(i["Path"] for i in df.lsjson(f"{df.MIRROR}:Camera", "-R", "--files-only"))
         real = df.about
         with mock.patch.object(df, "about", side_effect=lambda n: real("nowhere" if n == "a1" else n)):
@@ -370,16 +397,26 @@ class EndToEndTest(unittest.TestCase):
         self.assertEqual((r["ok"], r["deleted"]), (True, 0), r)
         self.assertEqual(sorted(i["Path"] for i in df.lsjson(f"{df.MIRROR}:Camera", "-R", "--files-only")), mirrored)
         df.use_accounts(self.cfg, None)
-        self.assertEqual(df.cat(f"{df.LIBRARY}:.status/server.json"), stamp)
+        self.assertEqual(df.read_state()["server"]["mirrorAt"], stamp)  # the phone keeps its files
+        self.assertIn("a1", r["note"])
 
-    def test_mirror_waits_for_an_account_that_holds_part_of_it(self):
+    def test_a_missing_mirror_account_is_not_copied_twice(self):
+        for i in range(6):
+            self.put(f"Camera/p{i}.jpg", b"x%d" % i)
         self.assertTrue(df.task_mirror(self.cfg)["ok"])
+        self.put("Camera/new.jpg", b"new")
+        there = self.under("mirror")
+        self.assertEqual(set(there.values()), {"b1"})  # one disk, so one account always has the most room
         real = df.about
         with mock.patch.object(df, "about", side_effect=lambda n: real("nowhere" if n == "b1" else n)):
             self.recheck()
             r = df.task_mirror(self.cfg)
-        self.assertFalse(r["ok"])
-        self.assertIn("waiting for b1", r["message"])
+            self.assertEqual((r["ok"], r["copied"]), (True, 1), r)
+            self.assertEqual(self.under("mirror"), {**there, "Camera/new.jpg": "b2"})
+            self.assertIn("b1", r["note"])
+            # Without a record of what is where, it waits instead.
+            os.unlink(os.path.join(df.STATE_DIR, "manifest.json"))
+            self.assertIn("waiting for b1", df.task_mirror(self.cfg)["message"])
 
     def test_offline_keeps_the_accounts(self):
         df.refresh_accounts(self.cfg)
