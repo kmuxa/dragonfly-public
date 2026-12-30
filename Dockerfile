@@ -62,6 +62,7 @@ COPY --from=oauth2proxy /oauth2-proxy ./oauth2-proxy
 COPY --from=gatus /out/gatus ./gatus
 COPY --from=gatus-web /src/LICENSE ./licenses/Gatus-LICENSE
 COPY build/GATUS-NOTICE.txt ./licenses/Gatus-NOTICE
+COPY build/LUCIDE-LICENSE.txt ./licenses/Lucide-LICENSE
 COPY --from=bridge /out/bridge ./bridge
 COPY entrypoint.sh ./
 COPY config/ ./config/

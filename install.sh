@@ -1024,7 +1024,10 @@ files_phone() {
   cp "$DIR/deploy/files/phone/dragonfly-backup.sh" "$out/"
   ok "made $out/rclone.conf (it can read and write your library accounts: keep it private) and dragonfly-backup.sh"
   cat <<MSG
-  On the phone, install Termux and Termux:API from F-Droid, open Termux, then:
+  On the phone, install these two from F-Droid (Google Play has no Termux:API, and its Termux doesn't fit it):
+    https://f-droid.org/packages/com.termux/
+    https://f-droid.org/packages/com.termux.api/
+  Open Termux, then:
     pkg install -y openssh
     scp $(id -un)@$(hostname):dragonfly-phone/{rclone.conf,dragonfly-backup.sh} ~/
     mkdir -p ~/.config/rclone && mv ~/rclone.conf ~/.config/rclone/ && chmod 600 ~/.config/rclone/rclone.conf
