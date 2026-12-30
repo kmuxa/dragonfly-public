@@ -1679,7 +1679,10 @@ def run_task(name, fn, *args):
 
 
 def after_a_restart():
-    """A sync was running when the service stopped: carry on once, not in a loop."""
+    """A sync was running when the service stopped: carry on once, not in a loop.
+    A search index that was being built then lacks the accounts it hadn't reached."""
+    if (read_state().get("search") or {}).get("state") == "building":
+        update_state(search={"state": "waiting"}, searchWanted=True)
     run = sync_engine.read_run()
     if run.get("state") != "running":
         return
