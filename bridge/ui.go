@@ -584,6 +584,9 @@ func appCard(members []deploymentStatus, resp devResponse, snap *serverSnapshot,
 
 // imageBase is the last part of an image with its tag: "imgproxy:v4".
 func imageBase(image string) string {
+	if imageName(image) == "" {
+		return "image" // only its id is known, which is shown beside it
+	}
 	image = shortImage(image)
 	return image[strings.LastIndex(image, "/")+1:]
 }

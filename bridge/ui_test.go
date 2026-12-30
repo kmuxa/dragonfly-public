@@ -46,6 +46,9 @@ func TestIconList(t *testing.T) {
 			t.Errorf("%s: %v, want %s", name, tc.list, tc.want)
 		}
 	}
+	if list := iconList("", []string{"sync"}, "sha256:6b4fcd6831fb", "", []string{"parent"}); len(list) != 1 || list[0] != "parent" || imageBase("sha256:6b4fcd6831fb") != "image" || imageBase("ghcr.io/a/b:v4@sha256:1") != "b:v4" {
+		t.Errorf("an image known only by its id: %v", list)
+	}
 	if v := newIcon(nil, "élan"); v.Src != "" || v.Letter != "É" {
 		t.Fatalf("letter: %+v", v)
 	}

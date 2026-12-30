@@ -376,7 +376,7 @@ func (s *serviceStats) diun(ctx context.Context, svc serverService, snap *server
 	if len(updates) > 0 {
 		f.Tone = "warn"
 	}
-	s.set(svc.ID, []figure{f, {Value: fmt.Sprint(len(latest)), Label: "images watched"}, {Value: fmt.Sprint(max(0, len(latest)-len(updates))), Label: "up to date"}})
+	s.set(svc.ID, []figure{f, {Value: fmt.Sprint(len(latest)), Label: "watched"}, {Value: fmt.Sprint(max(0, len(latest)-len(updates))), Label: "up to date"}})
 }
 
 // updatedImages names what has a newer version, for Diun's card.
