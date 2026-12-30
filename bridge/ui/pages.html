@@ -6,7 +6,7 @@
 {{end}}
 
 {{define "apps"}}
-<div class="df-environment">
+<div class="df-environment"{{if .Refreshing}} data-df-refreshing{{end}}>
 {{with .Flash}}<p class="df-flash {{if .OK}}df-flash-ok{{else}}df-flash-error{{end}}" role="status">{{.Message}}</p>{{end}}
 {{with .ControlError}}<p class="df-flash df-flash-error">Container control is unavailable: {{.}}. ./install.sh --status on the server says what's wrong.</p>{{end}}
 {{if .KPIs}}<div class="df-kpis">{{template "kpis" .KPIs}}</div>{{end}}
@@ -26,13 +26,13 @@
 {{end}}
 
 {{define "platforms"}}
-<div class="df-provider-section">
+<div class="df-provider-section"{{if .Refreshing}} data-df-refreshing{{end}}>
 <div class="df-tallies">{{template "chips" .Chips}}</div>
 <div class="df-platforms">
 {{range .Groups}}<section class="df-group" style="--n: {{.Span}}"><h3 class="df-heading">{{.Label}}</h3><div class="df-tiles">
 {{range .Tiles}}<div class="df-app df-platform" id="{{.Anchor}}" data-df-search data-name="{{.Name}}" data-context="{{.Context}}">{{template "icon" .Icon}}<div class="df-app-name"><h4>{{if .Link}}<a href="{{.Link}}" target="_blank" rel="noreferrer">{{.Name}}</a>{{else}}{{.Name}}{{end}}</h4><p title="{{.Detail}}{{with .Checked}} · {{.}}{{end}}"><i class="df-dot df-dot-{{.Tone}}"></i>{{.State}}</p>{{if or (eq .Tone "warn") (eq .Tone "bad")}}<p class="df-detail">{{.Detail}}</p>{{end}}</div>{{if .HasLatency}}<b class="df-ms">{{.Latency}}<small> ms</small></b>{{end}}{{if .Status}}<a class="df-mini" href="{{.Status}}" target="_blank" rel="noreferrer" title="{{.StatusLabel}} page" aria-label="{{.StatusLabel}} page of {{.Name}}">{{template "svg" "M3 12h4l3-8 4 16 3-8h4"}}</a>{{end}}</div>
 {{end}}</div></section>{{end}}
 </div>
-{{if not .Groups}}<p class="color-subdue">No providers configured.</p>{{end}}
+{{if .Waiting}}<p class="color-subdue" role="status">Checking every platform…</p>{{else if not .Groups}}<p class="color-subdue">No providers configured.</p>{{end}}
 </div>
 {{end}}

@@ -10,6 +10,14 @@
   let armed = 0;
   let lastRefresh = Date.now();
   let refreshing = false;
+  // The page came with the last measurements while newer ones are on their way:
+  // ask again soon, a few times, then leave it to the regular refresh.
+  const soon = [2_000, 3_000, 5_000, 10_000, 15_000];
+  let asked = 0;
+  function followUp() {
+    if (!document.querySelector("[data-df-refreshing]")) { asked = 0; return; }
+    if (asked < soon.length) setTimeout(() => refresh(true), soon[asked++]);
+  }
 
   function updateTimes() {
     document.querySelectorAll(".df-measurement-time").forEach((element) => {
@@ -25,8 +33,8 @@
     });
   }
 
-  async function refresh() {
-    if (document.hidden || refreshing || Date.now() - lastRefresh < interval) return;
+  async function refresh(now = false) {
+    if (document.hidden || refreshing || (now !== true && Date.now() - lastRefresh < interval)) return;
     refreshing = true;
     lastRefresh = Date.now();
     const status = document.querySelector(".df-refresh-status");
@@ -55,6 +63,7 @@
     } finally {
       updateTimes();
       refreshing = false;
+      followUp();
     }
   }
 
@@ -72,5 +81,11 @@
   });
 
   setInterval(refresh, interval);
-  document.addEventListener("visibilitychange", refresh);
+  document.addEventListener("visibilitychange", () => refresh());
+  const ready = new MutationObserver(() => {
+    if (!document.body.classList.contains("page-columns-transitioned")) return;
+    ready.disconnect();
+    followUp();
+  });
+  ready.observe(document.body, { attributes: true, attributeFilter: ["class"] });
 })();

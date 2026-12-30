@@ -30,9 +30,14 @@ const origin = process.env.SEARCH_TEST_ORIGIN || 'http://127.0.0.1:8003';
     });
     const content = {};
     for (const slug of ['apps', 'platforms']) {
-      const response = await context.request.get(`${origin}/api/pages/${slug}/content/`);
-      assert.equal(response.status(), 200);
-      content[slug] = await response.text();
+      // The first answers say the page is still being measured.
+      for (let tries = 0; tries < 20; tries++) {
+        const response = await context.request.get(`${origin}/api/pages/${slug}/content/`);
+        assert.equal(response.status(), 200);
+        content[slug] = await response.text();
+        if (!content[slug].includes('data-df-refreshing')) break;
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+      }
     }
     const page = await context.newPage();
     page.on('pageerror', (error) => errors.push(error.message));
@@ -179,7 +184,8 @@ const origin = process.env.SEARCH_TEST_ORIGIN || 'http://127.0.0.1:8003';
       });
       await search('mongo');
       assert((await options.count()) >= 4, 'Successful page cards survive the other page failure');
-      assert((await searchStatus.innerText()).includes('Unavailable: Platforms'));
+      // Home may be listed too: a preview without internet has widgets that can't load.
+      assert.match(await searchStatus.innerText(), /Unavailable: .*Platforms/);
       failed = false;
       await page.locator('.df-search-retry').click();
       await page.waitForFunction(() => !document.querySelector('#df-service-search-status').textContent.includes('Platforms') && document.querySelector('#df-service-results').getAttribute('aria-busy') === 'false');

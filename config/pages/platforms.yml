@@ -15,7 +15,7 @@
         - type: extension
           title: Platforms
           hide-header: true
-          cache: 5m
+          cache: 1s # the bridge measures every 5 minutes, behind the page
           url: http://127.0.0.1:7801/ui/platforms
           allow-potentially-dangerous-html: true
 

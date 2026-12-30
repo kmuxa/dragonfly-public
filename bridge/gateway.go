@@ -238,7 +238,22 @@ func newGateway(glance, gatus, logs *url.URL, ctl *containerControl, files *file
 		mux.HandleFunc("GET /api/files/{name}", func(w http.ResponseWriter, r *http.Request) { files.serveControl(w, r, sessions.ok) })
 		mux.HandleFunc("POST /api/files/{name}", func(w http.ResponseWriter, r *http.Request) { files.serveControl(w, r, session) })
 	}
-	mux.Handle("/", proxy(glance, ""))
+	pages := proxy(glance, "")
+	pages.ModifyResponse = gzipResponse
+	// Pages with outside feeds: the last copy at once, the next one behind it (pagecopy.go).
+	copies := newPageCopies(glance)
+	copySessions := &sessionCache{check: session, ttl: 30 * time.Second}
+	mux.HandleFunc("GET /api/pages/{slug}/content/{$}", func(w http.ResponseWriter, r *http.Request) {
+		slug := r.PathValue("slug")
+		if !drawnHere[slug] && idRE.MatchString(slug) {
+			if ok, err := copySessions.ok(r); err == nil && ok {
+				copies.serve(w, r, slug)
+				return
+			}
+		}
+		pages.ServeHTTP(w, r) // Glance refuses whoever isn't signed in
+	})
+	mux.Handle("/", pages)
 	return mux
 }
 

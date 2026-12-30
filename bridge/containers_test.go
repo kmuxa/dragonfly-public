@@ -39,6 +39,7 @@ type fakeContainer struct {
 	memory, nanoCPUs       int64
 	memUsed                uint64
 	cpuDelta               uint64
+	started                time.Time
 }
 
 type fakeDocker struct {
@@ -101,7 +102,7 @@ func newFakeDocker(t *testing.T) (*fakeDocker, *httptest.Server) {
 			}
 			switch parts[2] {
 			case "json":
-				json.NewEncoder(w).Encode(map[string]any{"Id": c.id, "Name": "/" + c.name, "State": map[string]any{"Status": c.state, "Running": c.state == "running"},
+				json.NewEncoder(w).Encode(map[string]any{"Id": c.id, "Name": "/" + c.name, "State": map[string]any{"Status": c.state, "Running": c.state == "running", "StartedAt": c.started},
 					"Config": map[string]any{"Image": c.image, "Labels": c.labels}, "HostConfig": map[string]any{"Memory": c.memory, "NanoCpus": c.nanoCPUs, "RestartPolicy": map[string]any{"Name": c.restart}}})
 			case "stats":
 				if r.URL.Query().Get("stream") != "false" {

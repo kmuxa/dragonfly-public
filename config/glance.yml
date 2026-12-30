@@ -45,10 +45,10 @@ document:
         img.replaceWith(letter);
       }
     </script>
-    <script src="/assets/home-refresh.js?v=3.0.0" defer></script>
+    <script src="/assets/home-refresh.js?v=3.1.0" defer></script>
     <script src="/assets/charts.js?v=3.0.0" defer></script>
-    <script src="/assets/monitoring.js?v=3.0.0" defer></script>
-    <script src="/assets/service-search.js?v=3.0.0" defer></script>
+    <script src="/assets/monitoring.js?v=3.1.0" defer></script>
+    <script src="/assets/service-search.js?v=3.1.0" defer></script>
     <script src="/assets/files.js?v=20261230-3" defer></script>
 
 theme:

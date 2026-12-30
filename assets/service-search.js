@@ -91,6 +91,10 @@
       // Keep previous cards if a login response or a full widget failure arrives.
       if (!content.querySelector(".widget")) throw new Error("No dashboard content");
       indexContent(content, slug);
+      // Still being measured: read it again shortly, a few times.
+      if (content.querySelector("[data-df-refreshing]") && (page.again = (page.again || 0) + 1) <= 5) {
+        setTimeout(() => void loadPage(slug, page), 3_000 * page.again);
+      } else page.again = 0;
     } catch {
       page.error = true;
       page.loaded = true;

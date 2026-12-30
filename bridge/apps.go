@@ -108,6 +108,8 @@ var displayNames = map[string]string{"t3code": "T3 Code", "imgproxy": "imgproxy"
 func displayName(s serverService, app bool) string {
 	id := s.Label
 	switch {
+	case app && s.App != "":
+		return s.App
 	case s.Name != "":
 		return s.Name
 	case app && !s.Manifest && s.Project != "":
@@ -255,7 +257,9 @@ func commonFigures(main deploymentStatus, up, parts int, fact *hostFact) []figur
 	var out []figure
 	if parts > 1 {
 		f := figure{Value: fmt.Sprint(up), Unit: fmt.Sprintf("/%d", parts), Label: "parts up", Tone: "ok"}
-		if up < parts {
+		if up == 0 {
+			f.Tone = "" // off, not broken
+		} else if up < parts {
 			f.Tone = "warn"
 		}
 		out = append(out, f)
