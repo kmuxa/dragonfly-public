@@ -21,6 +21,7 @@ type devResponse struct {
 	Disk         *diskUsage            `json:"disk,omitempty"`
 	Flash        *containerFlash       `json:"flash,omitempty"`
 	MetricsURL   string                `json:"metricsUrl,omitempty"`
+	Files        *filesView            `json:"files,omitempty"` // Dragonfly Files, when it's on
 }
 
 // handleDev serves the Dev tab: every service on the server, A to Z within
@@ -29,7 +30,7 @@ func handleDev(w http.ResponseWriter, r *http.Request) {
 	var gatus []gatusStatus
 	_ = fetchJSON(envOr("GATUS_API_URL", "http://127.0.0.1:8082/api/v1/endpoints/statuses"), "", &gatus)
 	snap := currentServer()
-	resp := devResponse{Environment: loadOthers(gatus, snap)}
+	resp := devResponse{Environment: loadOthers(gatus, snap), Files: loadFilesView()}
 	if control == nil {
 		writeJSON(w, http.StatusOK, resp)
 		return

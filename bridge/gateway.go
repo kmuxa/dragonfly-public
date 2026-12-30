@@ -18,9 +18,10 @@ import (
 )
 
 // Only oauth2-proxy can reach this loopback listener. The bridge's private APIs
-// remain on 7801; browser routes go to Glance, the prefixed Gatus frontend, and
-// Dozzle at /logs/ when logs is set.
-func newGateway(glance, gatus, logs *url.URL, ctl *containerControl) http.Handler {
+// remain on 7801; browser routes go to Glance, the prefixed Gatus frontend,
+// Dozzle at /logs/ when logs is set, and the file browser at /files/ when
+// files is set.
+func newGateway(glance, gatus, logs *url.URL, ctl *containerControl, files *filesProxy) http.Handler {
 	proxy := func(target *url.URL, prefix string) *httputil.ReverseProxy {
 		p := httputil.NewSingleHostReverseProxy(target)
 		transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -200,6 +201,30 @@ func newGateway(glance, gatus, logs *url.URL, ctl *containerControl) http.Handle
 			logsProxy.ServeHTTP(w, r)
 		})
 	}
+	// Dragonfly Files: OpenList, run with SITE_URL=/files on an internal
+	// network; the gateway signs each request in as its admin (files.go).
+	if files != nil {
+		sessions := &sessionCache{check: session, ttl: 30 * time.Second}
+		mux.HandleFunc("/files", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/files/", http.StatusPermanentRedirect)
+		})
+		mux.HandleFunc("/files/", func(w http.ResponseWriter, r *http.Request) {
+			if strings.TrimSpace(r.Header.Get("X-Forwarded-Email")) == "" {
+				http.Error(w, "Sign in with Google first", http.StatusForbidden)
+				return
+			}
+			ok, err := sessions.ok(r)
+			if err != nil {
+				http.Error(w, "Dashboard authorization unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			if !ok {
+				http.Redirect(w, r, "/", http.StatusSeeOther)
+				return
+			}
+			files.serve(w, r)
+		})
+	}
 	mux.Handle("/", proxy(glance, ""))
 	return mux
 }
@@ -245,7 +270,7 @@ func serveGateway() {
 	}
 	server := &http.Server{
 		Addr:              "127.0.0.1:7802",
-		Handler:           newGateway(glance, gatus, logs, control),
+		Handler:           newGateway(glance, gatus, logs, control, filesFromEnv()),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}

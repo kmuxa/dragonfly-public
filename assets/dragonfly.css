@@ -285,3 +285,15 @@ html[data-scheme="light"] .df-search input { color-scheme: light; }
 @media (max-width: 600px) {
   .df-ct-actions .df-btn { min-height: 40px; padding: 6px 14px; }
 }
+
+/* Dragonfly Files on Apps › Dev: status lines, space per group, accounts. */
+.df-files { padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--color-separator); }
+.df-files-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 6px; }
+.df-files-head .df-action { margin-left: auto; }
+.df-files-lines { display: grid; gap: 6px; margin-bottom: 10px; }
+.df-files-lines li { overflow-wrap: anywhere; }
+.df-files-dot { font-size: 0.85em; }
+.df-files-meters { max-width: 720px; margin-bottom: 8px; }
+.df-files-accounts summary { cursor: pointer; margin-bottom: 6px; }
+.df-files-accounts .df-meters { max-width: 720px; }
+@media (max-width: 600px) { .df-files-head .df-action { margin-left: 0; } }
