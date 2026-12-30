@@ -688,7 +688,7 @@ files_connect() { # remote
   if ((done)); then
     if [[ $FILES_SAID == NOSPACE ]]; then
       warn "$name: signed in, but the provider gives it no storage (0 GB), so nothing can be saved there"
-      [[ $kind != filen ]] || echo "    Filen gives no free storage to accounts made through a VPN, proxy or hosting network (docs/files.md)."
+      [[ $kind != filen ]] || echo "    Filen decides that at sign-up, from the connection used, and doesn't add it later (docs/files.md)."
       return 0
     fi
     rm -f "$(files_dir)/.wait-$name"
@@ -723,33 +723,113 @@ files_several() {
   done
 }
 
-# files.json: "several KIND" names a provider's accounts if there are more than one
-# and you haven't allowed it, "allow KIND" does, "used" lists the accounts to sign in to.
-files_json() { # command [kind]
+# Reads and changes files.json; every setting it isn't asked to change stays.
+#   check                  is it usable? If not, says why
+#   list GROUP             the accounts in library, mirror or browse
+#   groups LIB MIR BROWSE  set the groups (JSON lists)
+#   new / gone             in rclone but in no group / in a group but no longer in rclone
+#   add NAME GROUP / tidy  put an account in a group / take out those that are gone
+#   same KIND              a one-per-person provider's accounts in the groups
+#   several KIND           the same, if there are more than one and you haven't allowed it
+#   allow KIND / used      allow it / the accounts to sign in to
+files_json() {
   python3 - "$(files_dir)" "$@" <<'PY'
 import configparser, json, os, sys
-folder, command, kind = sys.argv[1], sys.argv[2], (sys.argv[3:] or [""])[0]
+folder, command, *args = sys.argv[1:]
 path = os.path.join(folder, "files.json")
+GROUPS, ONE_EACH = ("library", "mirror", "browse"), ("mega", "koofr", "pcloud", "filen")
+data = {"root": "Dragonfly", "library": [], "mirror": [], "browse": [], "mirrorHour": 3,
+        "healthDays": 30, "trashDays": 30, "severalAllowed": []}
+try:
+    with open(path, encoding="utf-8") as f:
+        saved = json.load(f)
+    for key in (*GROUPS, "severalAllowed"):
+        if not isinstance(saved.get(key, []), list):
+            raise ValueError(f'"{key}" must be a list')
+    data.update(saved)
+except FileNotFoundError:
+    pass
+except (ValueError, AttributeError) as e:
+    sys.exit(f"  ! {path} can't be used: {e}. Correct it, or delete it to choose the groups again")
 conf = configparser.RawConfigParser(strict=False)
 conf.read(os.path.join(folder, "rclone.conf"), encoding="utf-8")
-with open(path, encoding="utf-8") as f:
-    data = json.load(f)
-allowed = data.get("severalAllowed", [])
-names = [n for g in ("library", "mirror", "browse") for n in data.get(g, []) if conf.has_section(n)]
-of = lambda k: [n for n in names if conf.get(n, "type", fallback="") == k]
-if command == "several" and kind not in allowed and len(of(kind)) > 1:
-    print(", ".join(of(kind)))
-elif command == "allow":
-    data["severalAllowed"] = sorted({*allowed, kind})
+grouped = [n for g in GROUPS for n in data[g]]
+names = [n for n in grouped if conf.has_section(n)]
+kind_of = lambda n: conf.get(n, "type", fallback="")
+of = lambda k: [n for n in names if kind_of(n) == k]
+allowed = data["severalAllowed"]
+def save():
+    os.umask(0o077)
+    text = ",\n".join(f"  {json.dumps(k)}: {json.dumps(v)}" for k, v in data.items())
     with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-        f.write("\n")
+        f.write("{\n" + text + "\n}\n")
+if command == "list":
+    print(" ".join(data[args[0]]))
+elif command == "groups":
+    data.update(zip(GROUPS, map(json.loads, args)))
+    # A yes to several accounts was about the ones there then: ask again for a new one.
+    added = {kind_of(n) for g in GROUPS for n in data[g] if n not in grouped}
+    data["severalAllowed"] = [k for k in allowed if k not in added]
+    save()
+elif command == "new":
+    print("\n".join(n for n in conf.sections() if n not in grouped))
+elif command == "gone":
+    print(" ".join(n for n in grouped if n not in names))
+elif command == "tidy":
+    data.update({g: [n for n in data[g] if n in names] for g in GROUPS})
+    save()
+elif command == "add":
+    data[args[1]] = [*data[args[1]], args[0]]
+    save()
+elif command == "same" and args[0] in ONE_EACH:
+    print(", ".join(of(args[0])))
+elif command == "several" and args[0] not in allowed and len(of(args[0])) > 1:
+    print(", ".join(of(args[0])))
+elif command == "allow":
+    data["severalAllowed"] = sorted({*allowed, args[0]})
+    save()
 elif command == "used":
-    held = {n for k in ("mega", "koofr", "pcloud", "filen") if k not in allowed for n in of(k)[1:]}
+    held = {n for k in ONE_EACH if k not in allowed for n in of(k)[1:]}
     print("\n".join(n for n in names if n not in held))
 PY
 }
 files_used() { files_json used; }
+
+# Accounts you added, renamed or deleted in rclone: fit them into the groups,
+# which otherwise stay as they are.
+files_fit_groups() {
+  local gone new name kind same group answer
+  gone=$(files_json gone)
+  if [[ -n $gone ]]; then
+    files_json tidy
+    warn "no longer in rclone, so taken out of the groups: $gone"
+  fi
+  new=$(files_json new)
+  [[ -n $new ]] || return 0
+  echo "  New accounts. For each: a = the library (the phone backs up here), b = the mirror (the nightly copy),"
+  echo "  f = shown in the file manager only, Enter = don't use it for now."
+  # On descriptor 3, so the questions can read the terminal.
+  while IFS= read -r name <&3; do
+    answer=$(ask "$name: a, b or f")
+    case $answer in
+      [aA]) group=library ;;
+      [bB]) group=mirror ;;
+      [fF]) group=browse ;;
+      *) ok "$name: not used; run ./install.sh --files again to add it"; continue ;;
+    esac
+    kind=$(files_option "$name" type)
+    same=$(files_json same "$kind")
+    if [[ -n $same ]]; then
+      echo "    You already use $same at the same provider. Most allow one free account per person, and can"
+      echo "    suspend the others."
+      answer=$(ask "Do they and $name all belong to different people, or are they paid for? y/n" n)
+      [[ $answer == [yY]* ]] || { ok "$name: not used, and never contacted"; continue; }
+      files_json allow "$kind"
+    fi
+    files_json add "$name" "$group"
+    ok "$name: added; the other accounts and settings are unchanged"
+  done 3<<<"$new"
+}
 
 files_connect_all() { # remotes, one per line
   local name waiting=0
@@ -799,39 +879,37 @@ MSG
     remotes=$(files_remotes)
   fi
   [[ -n $remotes ]] || { warn "no cloud accounts yet; run ./install.sh --files again to add them"; return 0; }
+  files_json check || return 0
   if [[ -f $dir/files.json ]]; then
-    answer=$(ask "Keep the groups in $dir/files.json? y/n" y)
+    echo "  Library: $(files_json list library)"
+    echo "  Mirror:  $(files_json list mirror)"
+    answer=$(ask "Keep these groups? New accounts are added to them next. y/n" y)
     if [[ $answer == [yY]* ]]; then
-      files_several
-      files_connect_all "$(files_used)"
-      return 0
+      files_fit_groups
+      if [[ -n $(files_json list library) ]]; then
+        files_several
+        files_connect_all "$(files_used)"
+        return 0
+      fi
+      warn "group A has no account left; choose the groups again"
     fi
   fi
   echo "  Group A, the library: the phone backs up here. Group B, the mirror: a nightly copy of group A."
   echo "  Give each group about the same free space; the library can't hold more than the mirror can copy."
   echo "  Your accounts: $(tr '\n' ' ' <<<"$remotes")"
   local lib mir browse
-  lib=$(ask "Group A accounts (space-separated)")
-  mir=$(ask "Group B accounts (space-separated)")
-  browse=$(ask "Other accounts to show in the file browser only (Enter for none)")
+  lib=$(ask "Group A accounts (space-separated)" "$(files_json list library)")
+  mir=$(ask "Group B accounts (space-separated, - for none)" "$(files_json list mirror)")
+  browse=$(files_json list browse)
+  browse=$(ask "Other accounts to show in the file browser only (- for none)" "${browse:--}")
+  [[ $mir != - ]] || mir=""
+  [[ $browse != - ]] || browse=""
   lib=$(json_names "$lib" "$remotes")
   mir=$(json_names "$mir" "$remotes")
   browse=$(json_names "$browse" "$remotes")
   [[ $lib != "[]" ]] || { warn "group A needs at least one account; run ./install.sh --files again"; return 0; }
   [[ $mir != "[]" ]] || warn "no group B: the library will have no second copy, and the phone won't remove anything"
-  (umask 077 && cat >"$dir/files.json" <<JSON
-{
-  "root": "Dragonfly",
-  "library": $lib,
-  "mirror": $mir,
-  "browse": $browse,
-  "mirrorHour": 3,
-  "healthDays": 30,
-  "trashDays": 30,
-  "severalAllowed": []
-}
-JSON
-  )
+  files_json groups "$lib" "$mir" "$browse"
   ok "groups saved in $dir/files.json (edit it to change the mirror hour and the rest; docs/files.md)"
   files_several
   files_connect_all "$(files_used)"
