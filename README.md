@@ -5,8 +5,8 @@ running from one Docker image on Render and Modal (Koyeb optional). Phone-first.
 
 | Page | What's on it | Accent |
 |---|---|---|
-| **Home** | search, clock, runtime-visible CPU/memory/root disk, calendar, my events, todo, remote jobs, reads (AI · code · tech · business · education · jobs), Social · AI voices, videos, new TV by genre, GSE + global markets, scripture of the day | theme palette |
-| **Apps** (`/apps`) | Live, Staging and Dev tabs. Live and Staging: Websites, then the backend app with its dependencies under its own name, then Standalone backends; Status actions, Open Gatus. Dev: everything running on the server (containers and native services, your own checks), A to Z, each with Start, Stop and Restart | theme palette |
+| **Home** | search, greeting with your next event and other cities' time, the machine's CPU, memory, disk and temperature, calendar, my events, todo, remote jobs, reads (AI · code · tech · business · education · jobs), Social · AI voices, videos, new TV by genre, GSE + global markets, scripture of the day | theme palette |
+| **Apps** (`/apps`) | Live, Staging and Dev tabs. Live and Staging: Websites, then the backend app with its dependencies under its own name, then Standalone backends, each A to Z with its latest checks. Dev: one card per app on the server (containers, native services, your own checks), A to Z, with its key figures, an hour of CPU and memory, its parts, and Open, Status, Metrics, Stop, Restart and Logs | theme palette |
 | **Platforms** (`/platforms`) | Providers by category (AI, Databases, Everyday, Hosting & Compute, Money, Security, Storage), A to Z, then Media | theme palette |
 
 Search on every page indexes the authenticated dashboard's widget names, loaded article titles and
@@ -30,24 +30,25 @@ health-field mappings and announcement sources are in [`config/monitoring.json`]
 Layouts and the existing RSS/YouTube sources remain in [`config/pages/`](config/pages).
 
 Host environment values override defaults. An explicitly blank override disables its default or legacy
-fallback. Unconfigured deployments stay visible as **⚪ Unknown** with disabled links and no latency.
+fallback. Unconfigured deployments stay visible as **Not set up**, with how to set them up.
 Restart the container after changing environment variables or monitoring metadata.
 
 See [monitoring and feed setup](docs/monitoring.md) for the complete inventory, URL overrides, Live/Staging
 isolation, health mappings, legacy fallbacks, source verification and API/cache behavior.
 
-- `SVC_<ID>_URL`, `_STATUS_URL`, `_STATUS_API`, `_LABEL`, `_ICON` customize Platforms rows.
+- `SVC_<ID>_URL`, `_STATUS_URL`, `_STATUS_API`, `_LABEL`, `_ICON` customize Platforms tiles.
 - `SVC_<ID>_NEWS_RSS` and `_NEWS_URL` remain available to the private provider-news API; its Home group was removed.
 - `SOCIAL_<ID>_RSS` enables Sam Altman, OpenAI, Anthropic, Google DeepMind or Hugging Face feeds.
   Blank feeds show a setup hint without contacting X.
 - `DEPLOY_<LIVE|STAGING>_<ID>_URL`, `_STATUS_URL`, `_HEALTH_URL`, `_HEALTH_TOKEN` configure deployments.
 - `GATUS_SLACK_WEBHOOK_URL` retains scheduled check alerts. Private backend credentials use bearer tokens.
 
-Platforms lists every category A to Z, each provider A to Z within it, then Media. Firebase Cloud Messaging has product-specific status. Each row shows **Open** and **Status** (or **Backend health**),
-measurement source, freshness and latency. Provider APIs report operational status; plain HTTP checks
+Platforms lists every category A to Z, each provider A to Z within it, then Media. Firebase Cloud Messaging has product-specific status. Each tile opens the platform and shows its
+state and latency, with a link to its status page; point at the state for the details and when it was checked. Provider APIs report operational status; plain HTTP checks
 explicitly describe reachability. A reachable status website alone leaves service health **Unknown**.
 
-The native theme picker keeps Default and Daylight and adds High Contrast Dark, High Contrast Light, Slate, Warm Paper, Transparent and Frosted. The selected theme persists across pages and automatic refresh.
+Themes, in the picker at the top right: **Wolf** (the default), **Midnight**, **Aurora**, **Dusk**, **Daylight** and **Paper**.
+Your choice persists across pages and automatic refresh. `HOME_CLOCKS` sets the other cities on Home.
 
 Home preserves the existing news sources and adds Reddit Atom feeds to AI, Code, Tech, Business and
 Education. Service news has Money, Security, AI, Storage, Everyday, Hosting & Compute and Databases tabs, with source names,
@@ -76,12 +77,11 @@ container and native service there ([recipe](deploy/server/README.md)); external
 Platforms cards continue to show their existing provider status, Render's included. Gatus v5.37.0 is built from a verified pinned source archive, with its Vue frontend compiled for
 `/gatus/` using [`build/gatus-prefix.patch`](build/gatus-prefix.patch). There is no request-time JavaScript
 rewriting. Apps refreshes deployment content every minute while visible; checks run every two
-minutes. **Last checked**, **Awaiting first check**, **Stale** and **Not configured** distinguish actual
-measurements from configuration. Glance's runtime statistics may describe the surrounding VM rather
-than container limits. Sigina is the default appearance: a clear wolf photo, pale Slate text and
-lightly translucent panels. The native picker also offers Sigina, Teal City, Catppuccin Macchiato and
-Tucan. The three gallery palettes use solid backgrounds and normal panels. Removed preset cookies
-fall back to the Sigina default. Custom accents follow the selected palette.
+minutes. **Waiting for the first check**, **Stale** and **Not set up** distinguish actual
+measurements from configuration. The CPU, memory, disk and temperature on Home and Dev are the whole
+machine's (on a cloud host, the virtual machine around the container). The bridge draws the cards itself
+(`bridge/ui/`); every colour comes from the roles at the top of `assets/dragonfly.css`
+([themes](docs/monitoring.md#themes)).
 
 A [standalone Gatus recipe](deploy/gatus/README.md) provides bounded Compose services, persistent SQLite,
 loopback access, SSH tunnelling and backups. Host selection, provisioning and switching Dragonfly to
@@ -145,7 +145,7 @@ Everything that runs on the server then appears under **Apps › Dev**, A to Z, 
 nothing to restart. That covers every container, however it was started, and every native service
 that an installer describes in a [service manifest](deploy/server/README.md#service-manifests)
 (`~/.config/services.d/*.json`). Services meant to run all the time alert when they go down.
-Each container's row there shows its RAM and CPU, and stops, starts and restarts it through
+Each app's card there shows its key figures, RAM and CPU, and stops, starts and restarts it through
 Dragonfly's own locked-down socket proxy; the dashboard, tailnet, DNS and metrics containers are
 protected ([container control](deploy/server/README.md#container-control)). Native services whose
 manifest names a `unit` get the same buttons, carried out on the host by `dragonfly-control.path`. Safe to run again;
@@ -216,4 +216,15 @@ you described is designed in [`docs/mirror-tracker.md`](docs/mirror-tracker.md).
 | Deployment is Unknown | configure its environment-specific URL/health URL; wait for a Gatus check |
 | TV tab empty | TMDB keyword ids: `https://www.themoviedb.org/search/keyword?query=<word>`, id is in the URL; set `TV_<CAT>_KEYWORDS` |
 | Todo missing / unavailable | Check the notice and server-side `TODOIST_TOKEN`; all incomplete tasks are loaded through API v1 cursor pagination, including tasks without a due date. See [Home diagnostics](docs/home-integrations.md). |
+| An icon is just a letter | give the service an `icon` in its manifest or a `svc.icon` label |
 | GSE unavailable / stale | Kwayisi has a dedicated 30-second deadline; successful quotes are cached for 30 minutes. Previous quotes retain their timestamp after failures. `GSE_SYMBOLS` selects GSE tickers. See [Home diagnostics](docs/home-integrations.md). |
+
+## Credits
+
+Theme photos from [Pexels](https://www.pexels.com): the wolf by Matej, [night sky](https://www.pexels.com/photo/starry-night-sky-above-mountain-silhouette-39019581/)
+by ZhiCheng Zhang, [northern lights](https://www.pexels.com/photo/aurora-borealis-1938351/) by Tobias Bjørkli,
+[dusk](https://www.pexels.com/photo/purple-twilight-sky-3967143/) by Tove Liu and
+[misty mountains](https://www.pexels.com/photo/misty-mountains-10989215/) by Marina Solis. Font: [Inter](https://rsms.me/inter/),
+SIL Open Font License. Icons: [Dashboard Icons](https://github.com/homarr-labs/dashboard-icons),
+[selfh.st](https://selfh.st/icons/), [Simple Icons](https://simpleicons.org) and [Material Design Icons](https://pictogrammers.com/library/mdi/);
+names and logos belong to their owners.

@@ -122,23 +122,22 @@ const origin = process.env.SEARCH_TEST_ORIGIN || 'http://127.0.0.1:8003';
       checks.push(`${slug}: deep link, unique anchors and monitoring refresh preserves input, selection, results and highlight`);
     }
     await visit('apps');
-    assert.equal(await page.locator('.df-status-link').count(), 0);
-    assert.equal(await page.locator('.df-row-body p:nth-child(2) a').count(), 0);
-    assert.equal(await page.locator('.df-tooltip a').getAttribute('href'), '/gatus/');
+    assert.equal(await page.locator('.df-tally-link').first().getAttribute('href'), '/gatus/');
     for (const env of ['live', 'staging']) {
       // Set DEPLOY_<ENV>_EXAMPLE_URL on the preview: example rows have no URL until configured.
-      assert.equal(await page.locator(`#df-service-${env}-example .df-row-links a:last-child`).getAttribute('href'), `/gatus/endpoints/${env}_example`);
+      assert.equal(await page.locator(`#df-service-${env}-example .df-acts a:last-of-type`).getAttribute('href'), `/gatus/endpoints/${env}_example`);
     }
-    // Live, Staging and Dev are tabs below the Open Gatus toolbar.
     assert.deepEqual(await page.locator('.widget-group-title').allTextContents(), ['Live', 'Staging', 'Dev']);
     // The backend app with its dependencies is headed by its own name; the rest are Standalone.
-    assert.deepEqual(await page.locator('.widget-group-content').first().locator('h3').allTextContents(), ['Websites', 'Example API', 'Standalone']);
+    assert.deepEqual(await page.locator('.widget-group-content').first().locator('.df-heading').allTextContents(), ['Websites', 'Example API', 'Standalone']);
     assert.equal(await page.locator('.df-environment').count(), 3);
-    assert(await page.locator('.df-monitor-toolbar').evaluate((el) => !el.closest('[role=tabpanel]')), 'Toolbar stays outside the tabs');
+    const sites = await page.locator('.widget-group-content').first().locator('.df-group').first().locator('.df-site').evaluateAll((els) => els.map((el) => el.dataset.name));
+    assert(sites.length > 1);
+    assert.deepEqual(sites, [...sites].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())), 'Websites are A to Z');
     assert.equal(await page.locator('[id^="df-service-others-dragonfly-mirrors_"]').count(), 0, 'No Dragonfly mirrors under Dev');
     assert.equal(await page.locator('.widget-group-title-current').textContent(), 'Live');
-    const devNames = await page.locator('[id^="df-service-others-"]').evaluateAll((els) => els.map((el) => el.dataset.name));
-    assert.deepEqual(devNames, [...devNames].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())), 'Dev rows are A to Z');
+    const devNames = await page.locator('.df-group:first-of-type > .df-cards:first-of-type > .df-app[id^="df-service-others-"]').evaluateAll((els) => els.map((el) => el.dataset.name));
+    assert.deepEqual(devNames, [...devNames].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())), 'Dev cards are A to Z');
     if (devNames.length) {
       await search(`dev ${devNames[0]}`);
       assert((await options.count()) >= 1);
@@ -162,7 +161,7 @@ const origin = process.env.SEARCH_TEST_ORIGIN || 'http://127.0.0.1:8003';
     await options.first().click();
     await page.waitForURL('**/platforms#df-media-stremio');
     await page.waitForSelector('#df-media-stremio.df-search-target');
-    checks.push('Media click navigation, plain status indicators, environment-specific Status actions, Live/Staging/Dev tabs, backend headings, A-to-Z Dev rows, search into Dev and tab-preserving refresh');
+    checks.push('Media click navigation, environment-specific Status actions, Live/Staging/Dev tabs, backend headings, A-to-Z websites and Dev cards, search into Dev and tab-preserving refresh');
 
     const partialServices = await page.evaluate((html) => {
       const doc = new DOMParser().parseFromString(html, 'text/html');

@@ -47,6 +47,7 @@ type fakeDocker struct {
 	containers []*fakeContainer
 	requests   []string // "METHOD path"
 	failStop   bool
+	images     []map[string]any
 }
 
 func newFakeDocker(t *testing.T) (*fakeDocker, *httptest.Server) {
@@ -81,6 +82,8 @@ func newFakeDocker(t *testing.T) (*fakeDocker, *httptest.Server) {
 		path := strings.TrimPrefix(r.URL.Path, dockerAPIVersion)
 		parts := strings.Split(strings.Trim(path, "/"), "/")
 		switch {
+		case path == "/images/json":
+			json.NewEncoder(w).Encode(f.images)
 		case path == "/containers/json":
 			if r.URL.Query().Get("all") != "true" {
 				t.Errorf("list must ask for stopped containers too: %s", r.URL.RawQuery)

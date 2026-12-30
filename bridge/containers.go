@@ -141,12 +141,13 @@ func (d *dockerClient) call(ctx context.Context, method, path string, query url.
 }
 
 type dockerContainer struct {
-	ID     string            `json:"Id"`
-	Names  []string          `json:"Names"`
-	Image  string            `json:"Image"`
-	State  string            `json:"State"`
-	Status string            `json:"Status"`
-	Labels map[string]string `json:"Labels"`
+	ID      string            `json:"Id"`
+	Names   []string          `json:"Names"`
+	Image   string            `json:"Image"`
+	ImageID string            `json:"ImageID"`
+	State   string            `json:"State"`
+	Status  string            `json:"Status"`
+	Labels  map[string]string `json:"Labels"`
 }
 
 func (c dockerContainer) name() string {
@@ -163,10 +164,12 @@ type dockerInspect struct {
 	ID    string `json:"Id"`
 	Name  string `json:"Name"`
 	State struct {
-		Status  string `json:"Status"`
-		Running bool   `json:"Running"`
+		Status    string    `json:"Status"`
+		Running   bool      `json:"Running"`
+		StartedAt time.Time `json:"StartedAt"`
 	} `json:"State"`
-	Config struct {
+	RestartCount int `json:"RestartCount"`
+	Config       struct {
 		Image  string            `json:"Image"`
 		Labels map[string]string `json:"Labels"`
 	} `json:"Config"`
@@ -199,6 +202,9 @@ type dockerStats struct {
 		Limit uint64            `json:"limit"`
 		Stats map[string]uint64 `json:"stats"`
 	} `json:"memory_stats"`
+	Pids struct {
+		Current uint64 `json:"current"`
+	} `json:"pids_stats"`
 }
 
 // cpuPercent is the share of one CPU, as docker stats shows it (can exceed 100).
@@ -441,6 +447,9 @@ type statsSample struct {
 	memUsed  uint64
 	memLimit uint64 // 0: no limit
 	hostMem  uint64
+	tasks    uint64
+	restarts int
+	started  time.Time
 	err      string
 }
 
@@ -649,6 +658,7 @@ func (c *containerControl) measure(id string) statsSample {
 		s.err = err.Error()
 		return s
 	}
+	s.restarts, s.started = info.RestartCount, info.State.StartedAt
 	st, err := c.docker.stats(ctx, id)
 	if err != nil {
 		s.err = err.Error()
@@ -666,7 +676,7 @@ func (c *containerControl) measure(id string) statsSample {
 	if s.cpuLimit > 0 {
 		s.cpus = s.cpuLimit
 	}
-	s.memUsed, s.hostMem = st.memoryUsed(), st.Memory.Limit
+	s.memUsed, s.hostMem, s.tasks = st.memoryUsed(), st.Memory.Limit, st.Pids.Current
 	if info.HostConfig.Memory > 0 {
 		s.memLimit = uint64(info.HostConfig.Memory)
 	}
@@ -701,24 +711,38 @@ func (c *containerControl) refreshDisk() <-chan struct{} {
 }
 
 type containerRow struct {
-	Name         string  `json:"name"`
-	Image        string  `json:"image"`
-	State        string  `json:"state"`  // Docker's: running, exited, restarting…
-	Status       string  `json:"status"` // e.g. "Up 3 hours"
-	Running      bool    `json:"running"`
-	Protected    bool    `json:"protected"` // shown without buttons
-	StoppedByYou bool    `json:"stoppedByYou"`
-	URL          string  `json:"url,omitempty"`
-	LogsURL      string  `json:"logsUrl,omitempty"`
-	Measured     bool    `json:"measured"`
-	MemUsed      uint64  `json:"memUsed"`
-	MemLimit     uint64  `json:"memLimit"`
-	MemBar       int     `json:"memBar"`
-	MemText      string  `json:"memText"`
-	CPUPercent   float64 `json:"cpuPercent"`
-	CPUBar       int     `json:"cpuBar"`
-	CPUText      string  `json:"cpuText"`
-	Unlimited    bool    `json:"unlimited"`
+	Name         string     `json:"name"`
+	Image        string     `json:"image"`
+	State        string     `json:"state"`  // Docker's: running, exited, restarting…
+	Status       string     `json:"status"` // e.g. "Up 3 hours"
+	Running      bool       `json:"running"`
+	Protected    bool       `json:"protected"` // shown without buttons
+	StoppedByYou bool       `json:"stoppedByYou"`
+	URL          string     `json:"url,omitempty"`
+	LogsURL      string     `json:"logsUrl,omitempty"`
+	Measured     bool       `json:"measured"`
+	MemUsed      uint64     `json:"memUsed"`
+	MemLimit     uint64     `json:"memLimit"`
+	MemBar       int        `json:"memBar"`
+	MemText      string     `json:"memText"`
+	CPUPercent   float64    `json:"cpuPercent"`
+	CPUBar       int        `json:"cpuBar"`
+	CPUText      string     `json:"cpuText"`
+	Unlimited    bool       `json:"unlimited"`
+	Digest       string     `json:"digest,omitempty"` // the image's full digest or id
+	Tasks        uint64     `json:"tasks,omitempty"`
+	Restarts     int        `json:"restarts"`
+	StartedAt    *time.Time `json:"startedAt,omitempty"`
+}
+
+// imageDigest is the digest an image is pinned to, else the id of the image the
+// container runs, without "sha256:".
+func imageDigest(c dockerContainer) string {
+	id := c.ImageID
+	if _, pinned, ok := strings.Cut(c.Image, "@"); ok {
+		id = pinned
+	}
+	return strings.TrimPrefix(id, "sha256:")
 }
 
 type containersResponse struct {
@@ -796,7 +820,7 @@ func (c *containerControl) snapshot(ctx context.Context) (containersResponse, er
 	for _, ct := range list {
 		name := ct.name()
 		row := containerRow{Name: name, Image: ct.Image, State: ct.State, Status: ct.Status, Running: isRunning(ct.State),
-			Protected: c.protected(ct.ID, name, ct.Image, ct.Labels), URL: appURL(name, ct.Labels, manifests)}
+			Protected: c.protected(ct.ID, name, ct.Image, ct.Labels), URL: appURL(name, ct.Labels, manifests), Digest: imageDigest(ct)}
 		_, row.StoppedByYou = marks[name]
 		row.StoppedByYou = row.StoppedByYou && !row.Running
 		if dozzle != "" && len(ct.ID) >= 12 {
@@ -806,6 +830,10 @@ func (c *containerControl) snapshot(ctx context.Context) (containersResponse, er
 			row.Measured = true
 			row.MemUsed, row.MemLimit, row.CPUPercent = s.memUsed, s.memLimit, s.cpu
 			row.Unlimited = s.memLimit == 0
+			row.Tasks, row.Restarts = s.tasks, s.restarts
+			if !s.started.IsZero() {
+				row.StartedAt = &s.started
+			}
 			memOf := s.memLimit
 			if memOf == 0 {
 				memOf = s.hostMem

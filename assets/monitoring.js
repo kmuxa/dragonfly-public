@@ -7,6 +7,7 @@
   const selector = page === "/platforms" ? ".df-provider-section" : ".df-environment";
   // Apps has Live, Staging and Dev tabs; replacing only their interiors keeps the selected tab.
   const expected = page === "/platforms" ? 1 : 3;
+  let armed = 0;
   let lastRefresh = Date.now();
   let refreshing = false;
 
@@ -40,7 +41,13 @@
       const next = [...content.querySelectorAll(selector)];
       // A login response or widget failure must not silently erase measurements.
       if (current.length !== expected || next.length !== current.length) throw new Error("Incomplete refresh");
-      current.forEach((element, index) => element.replaceWith(next[index]));
+      // What you unfolded stays unfolded, and a click you are about to confirm isn't lost.
+      if (document.querySelector("[data-df-armed]")) { lastRefresh = 0; return; }
+      current.forEach((element, index) => {
+        const open = new Map([...element.querySelectorAll("details[data-keep]")].map((d) => [d.dataset.keep, d.open]));
+        next[index].querySelectorAll("details[data-keep]").forEach((d) => { if (open.has(d.dataset.keep)) d.open = open.get(d.dataset.keep); });
+        element.replaceWith(next[index]);
+      });
       if (status) status.textContent = "";
       document.dispatchEvent(new Event("df:monitoring-refreshed"));
     } catch {
@@ -50,6 +57,19 @@
       refreshing = false;
     }
   }
+
+  // Stopping several parts at once asks first: the button itself becomes the question.
+  document.addEventListener("submit", (event) => {
+    const form = event.target.closest("[data-df-confirm]");
+    if (!form || form.dataset.dfArmed) return;
+    event.preventDefault();
+    const label = form.querySelector("span");
+    const before = label.textContent;
+    form.dataset.dfArmed = "1";
+    label.textContent = form.dataset.dfConfirm;
+    clearTimeout(armed);
+    armed = setTimeout(() => { delete form.dataset.dfArmed; label.textContent = before; }, 4_000);
+  });
 
   setInterval(refresh, interval);
   document.addEventListener("visibilitychange", refresh);

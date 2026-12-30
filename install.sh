@@ -982,7 +982,7 @@ configure_files() { # 0: just repair, without questions about accounts
   "description": "Phone backup and every cloud account in one place",
   "url": "$(env_get "$ENV_FILE" PUBLIC_URL)/files/",
   "container": "files-browser",
-  "icon": "mdi:folder-multiple-image"
+  "name": "Dragonfly Files"
 }
 JSON
   chmod 644 "$SERVICES_DIR/$FILES_MANIFEST"

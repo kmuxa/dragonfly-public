@@ -88,8 +88,7 @@ This pulls the latest code (`git pull --ff-only`), then runs the newly pulled in
 rebuilds the image, restarts the container and checks it comes back, with no questions asked. These
 files are never in Git, so updating keeps them: `.env` (logins, password hash, secrets, alert
 settings), `deploy/server/.env` (paths, network and port) and your checks in `deploy/server/custom/`.
-The only thing lost is the Gatus check history, which lives inside the container and starts fresh
-whenever the container is recreated.
+The check history and the charts live in the `state` volume, so they survive an update too.
 
 - **New settings:** a newer version may add optional settings to `.env.example`; the installer adds
   them to `.env`, blank, and says what each is for.
@@ -100,8 +99,8 @@ whenever the container is recreated.
 
 ## What is checked, and when it alerts
 
-The bridge looks at the server every 30 seconds, and straight away after a stop or start from Top
-consumers. It writes one Gatus check per service into `server.yml`, and Gatus reloads it whenever
+The bridge looks at the server every 30 seconds, and straight away after a stop or start from the
+page. It writes one Gatus check per service into `server.yml`, and Gatus reloads it whenever
 it changes.
 
 - **Containers.** Every running container is listed, and so are stopped ones whose restart policy is
@@ -145,7 +144,7 @@ skipped; `./install.sh --status` lists them.
 | Key | Meaning |
 |---|---|
 | `schema` | required, `1` |
-| `id` | required, unique: letters, digits, `.`, `_`, `-` (up to 64). The row's name and its check's name |
+| `id` | required, unique: letters, digits, `.`, `_`, `-` (up to 64). Its check's name, and its card's when there is no `name` |
 | `description` | shown under the name |
 | `url` | its web page (**Open**) |
 | `healthUrl` | `http(s)` address that must answer 200. On `127.0.0.1` or `localhost` the host timer checks it; otherwise Gatus does, from the shared Docker network |
@@ -153,13 +152,61 @@ skipped; `./install.sh --status` lists them.
 | `container` | the container name or Compose service it runs as, when that differs from `id`. The manifest then describes that container's row |
 | `network` | the Docker network its `healthUrl` resolves on; the installer joins the one most manifests name |
 | `group` | a heading of its own in Dev (default: `SERVER_NAME`) |
-| `icon` | `si:`, `di:`, `sh:` or `mdi:` name, or a URL (default `di:<id>`) |
+| `name` | how it is written on its card (default: made from `id`) |
+| `parent` | the `id` of the service it belongs to, whose card then shows it as a part |
+| `version` | shown on its card |
+| `path` | its folder: the host timer measures its size once a day |
+| `stats` | up to three figures for its card ([below](#figures-of-your-own)) |
+| `icon` | `si:`, `di:`, `sh:` or `mdi:` name, or a URL ([default](#what-a-card-shows)) |
 | `role` | `metrics` or `logs`: its `url` is the Metrics or Logs link on container rows in Dev (Logs expects a Dozzle-style `<url>/container/<id>`) |
 | `alert` | `true` or `false`, overriding the default described above |
 
 Unknown keys are ignored, so installers can add their own. A manifest matches a container when its
 `container`, or its `id`, equals the container's name, Compose service or `svc.check` label; the two
-then share one row.
+then share one card.
+
+### Figures of your own
+
+`stats` puts up to three numbers of the app itself on its card, read every minute from a Prometheus page
+or a JSON answer. The address must be on this server: a container's name, or a private IP address.
+
+```json
+"stats": {
+  "type": "prometheus",
+  "url": "http://imgproxy:8081/metrics",
+  "items": [
+    {"label": "requests", "metric": "requests_total"},
+    {"label": "errors", "metric": "errors_total", "bad": true},
+    {"label": "memory", "metric": "vips_memory_bytes", "unit": "bytes"}
+  ]
+}
+```
+
+With `"type": "json"`, give each item a `path` of keys separated by dots instead of a `metric`. The series
+of one metric are added up, `"unit": "bytes"` is made readable, and `"bad": true` turns the number red
+above zero.
+
+## What a card shows
+
+- **Figures.** Its own where Dragonfly knows them: `stats` from its manifest; for Diun, how many images
+  have an update; for Beszel, its systems (needs `BESZEL_API_KEY`, below); for Dragonfly, its checks and
+  cloud accounts. Otherwise its parts, response time, uptime, restarts and tasks.
+- **CPU and memory** now and over the last hour, for containers and for systemd services alike. Point at a
+  chart to read a value. CPU is the share of one CPU, as `docker stats` counts it.
+- **Parts.** The other containers of its Compose project, and services that name it as their parent, each
+  with its own buttons. Stop and Restart on the card act on every part, in an order that respects
+  `depends_on`; Stop asks first when there is more than one.
+- **Icon.** The manifest's `icon` or the `svc.icon` label; else the one known for its name or image; else
+  its web page's own (asked once a day); else a guess from the image name; else its parent's; else a letter.
+- **Image** with the first 12 characters of its digest; point at it for all of it.
+
+**Updates** come from [Diun](https://crazymax.dev/diun/): Dragonfly reads the list Diun keeps (its gRPC port
+42286, over the shared Docker network) every five minutes, and never asks a registry itself. Give images you
+build yourself the label `diun.enable=false`, or Diun asks a registry for them, and is refused, every day.
+
+**Beszel:** create a read-only user in Beszel (0.22 or newer), add it to your systems, sign in as that user and
+make a key under *Settings → API keys*. Put it in `.env` as `BESZEL_API_KEY` and run `./install.sh`. If Beszel
+ever refuses the key, Dragonfly stops asking and tells you by Telegram.
 
 ## Container labels
 
@@ -174,6 +221,8 @@ Nothing needs a label. These are optional, on a service's Compose definition:
 | `svc.health=http://…` | the health URL to check instead of the container state |
 | `svc.alert=true\|false` | alert, or not, whatever its restart policy |
 | `svc.group=…` | a heading of its own in Dev |
+| `svc.name=…`, `svc.icon=…` | its name and icon on the card |
+| `svc.parent=<id>` | the service it belongs to, whose card then shows it |
 | `svc.check=<id>[,<id>…]` | the manifest ids it serves, so stopping it pauses their checks too |
 
 ## Your own checks
@@ -202,11 +251,10 @@ starting. Check `./install.sh --status` after adding one.
 
 ## Container control
 
-Every container's row on **Apps › Dev** (A to Z) carries its controls. New containers appear on
-their own, whichever stack started them. Each has RAM and CPU bars and a state, and you can stop,
-start or restart it. Stopping a container frees its RAM; neither stopping nor pausing frees disk, so
-the foot of the tab also shows `docker system df` totals with a **Reclaim disk** button, which
-removes unused build cache and dangling images. The buttons are plain HTML forms, with no JavaScript.
+Every app's card on **Apps › Dev** (A to Z) carries its controls, and so does each of its parts. New
+containers appear on their own, whichever stack started them, and you can stop, start or restart them. Stopping a container frees its RAM; neither stopping nor pausing frees disk, so
+the foot of the tab also shows `docker system df` totals with a **Free up space** button, which
+removes unused build cache and dangling images. The buttons are plain HTML forms and work without JavaScript.
 
 A container stopped here is shown as **Stopped by you**. Its checks leave `server.yml` until it runs
 again, so no alert is sent. Starting it from the dashboard clears the mark, and so does starting it
@@ -217,7 +265,7 @@ How it stays safe:
 
 - Dragonfly never mounts the Docker socket. It talks only to its own socket proxy (the
   `socket-proxy` service in `compose.yml`) on an internal network, which accepts connections from
-  `dragonfly` alone. The proxy allows container list, inspect and stats, `docker system df`, start,
+  `dragonfly` alone. The proxy allows container list, inspect and stats, the image list, `docker system df`, start,
   stop and restart, and the two prunes. Create, exec, delete and everything else are refused. Don't
   add another socket proxy to the `docker-proxy` network; `./install.sh --status` warns if there is one.
 - Protected containers are shown without buttons: Dragonfly and its proxy, Tailscale, the Beszel
@@ -226,13 +274,13 @@ How it stays safe:
   container from Docker again and acts on its exact name and id.
 - Every button press must come from the dashboard's own address (the `Origin` header must match
   `PUBLIC_URL`) and carry a valid dashboard password session, on top of the Google login.
-- On the cloud copies, and anywhere `DOCKER_PROXY_URL` is unset, rows show no controls and the
+- On the cloud copies, and anywhere `DOCKER_PROXY_URL` is unset, cards show no controls and the
   routes return 404.
 
 ### Native services
 
 A native service whose manifest names a `unit`, and no `container`, gets **Start**, **Stop** and
-**Restart** on its Dev row too, with its systemd state. The container can't reach systemd, so a
+**Restart** on its card too, with its systemd state, memory, CPU and tasks. A timer shows when its job last ran. The container can't reach systemd, so a
 button press drops a small request file into `~/.local/state/dragonfly/requests` (mode `2770`,
 your group; the container joins that group through `CONTROL_GID`). `dragonfly-control.path` sees it
 and runs `control.py` as you, which:
@@ -248,8 +296,8 @@ unit needs a polkit rule or sudoers entry that lets you manage it; otherwise its
 systemd's "Access denied". Stopping marks the service **Stopped by you** and pauses its check, as for
 containers; it resumes once the unit is active again.
 
-The host timer runs as you, reads only the manifest folder, runs only `systemctl is-active` for
-units that pass the rules above, and requests only loopback `http(s)` addresses, without following
+The host timer runs as you, reads only the manifest folder and the size of the folders it names, runs only `systemctl is-active` and
+`systemctl show` for units that pass the rules above, and requests only loopback `http(s)` addresses, without following
 redirects. The container gets the manifest and facts folders read-only and the requests folder
 writable, and nothing else of yours.
 
@@ -259,6 +307,7 @@ Settings:
 |---|---|---|
 | `deploy/server/.env` | `DOCKER_PROXY_URL` | the socket proxy, default `http://socket-proxy:2375`; set it blank and run `./install.sh` to turn control and container discovery off (the proxy stops too) |
 | `deploy/server/.env` | `DOCKER_GID`, `COMPOSE_PROFILES` | written by the installer: the Docker socket's group, and `control` to run the proxy |
+| `.env` | `BESZEL_API_KEY`, `BESZEL_API_URL` | optional: Beszel's figures on its card ([above](#what-a-card-shows)); the address defaults to that of its health check |
 | `.env` | `CONTROL_PROTECT` | optional: more container names or images to protect, comma-separated |
 | `deploy/server/.env` | `DOCKER_PROXY_NETWORK` | the proxy's internal network, default `docker-proxy` (the installer creates it) |
 | `.env` | `BESZEL_URL`, `DOZZLE_URL` | optional: Metrics (Beszel) and Logs (Dozzle) links on each row; when blank, Logs is `/logs` if Dragonfly serves Dozzle (below), otherwise the `url` of the manifest whose `role` is `metrics` or `logs` |

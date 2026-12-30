@@ -47,10 +47,9 @@ do not paste it into public logs or tickets. The bridge emits no token or upstre
 its notices. Snapshot data is in memory and starts empty after a container restart.
 
 Local Kwayisi success does not demonstrate Render connectivity. After deploying, verify authenticated
-Home on Render: Sigina has a clear wolf image, Todo includes tasks outside today/overdue and tasks
+Home on Render: the Wolf theme shows its photo, Todo includes tasks outside today/overdue and tasks
 without due dates, and GSE shows either quotes with a snapshot timestamp or an accurate availability
 notice. If no deployment was performed, report this check as pending.
 
-Contracts: [Todoist API v1](https://developer.todoist.com/api/v1/),
-[Hacker News RSS title search](https://hnrss.github.io/), and
-[Glance theme gallery](https://github.com/glanceapp/glance/blob/main/docs/themes.md).
+Contracts: [Todoist API v1](https://developer.todoist.com/api/v1/) and
+[Hacker News RSS title search](https://hnrss.github.io/).

@@ -30,7 +30,7 @@
     });
     const counts = new Map();
     root.querySelectorAll(".widget:not(.widget-type-group)").forEach((widget) => {
-      if (widget.querySelector(".df-search")) return;
+      if (widget.querySelector(".df-search, [data-df-hero]")) return;
       const header = widget.querySelector(":scope > .widget-header h2");
       const tab = widget.closest("[role=tabpanel]");
       const tabTitle = tab && root.getElementById(tab.getAttribute("aria-labelledby"));

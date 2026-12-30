@@ -1,5 +1,5 @@
-# HOME — daily feed. Accent: teal.
-# Layout: [small: time & plans] [full: search, reads, videos, TV] [small: markets, scripture, events, media]
+# HOME — daily feed.
+# Layout: greeting and server health, then [small: plans] [full: search, reads, videos, TV] [small: markets, scripture, events, media]
 # URLs/tokens come from .env (see .env.example); feed lists live here on purpose — they're content, not config.
 
 - name: Home
@@ -7,34 +7,19 @@
   width: wide
   head-widgets:
     - $include: ../widgets/service-search.yml
+    # Greeting, next event, other cities' time (HOME_CLOCKS) and the machine
+    # Dragonfly runs on. On a cloud host that is the virtual machine around it.
+    - type: extension
+      title: Today
+      hide-header: true
+      cache: 1m
+      url: http://127.0.0.1:7801/ui/hero
+      allow-potentially-dangerous-html: true
 
   columns:
-    # ── Left: time & plans ─────────────────────────────────────────────
+    # ── Left: plans ─────────────────────────────────────────────
     - size: small
       widgets:
-        - type: clock
-          hour-format: 24h
-          timezones:
-            - { timezone: Europe/London, label: London }
-            - { timezone: America/New_York, label: New York }
-
-        - type: server-stats
-          title: Runtime-visible CPU · memory · disk
-          servers:
-            - type: local
-              name: Runtime / surrounding VM
-              hide-swap: true
-              hide-mountpoints-by-default: true
-              mountpoints:
-                "/":
-                  name: Root disk
-                  hide: false
-
-        - type: html
-          title: Stats scope
-          source: |
-            <p class="df-stats-note size-h6 color-subdue">CPU, memory and root-disk usage visible to Glance. These may describe the surrounding VM rather than container resource limits.</p>
-
         - type: calendar
           first-day-of-week: monday
 
@@ -79,7 +64,7 @@
             <div class="df-home-snapshot" data-df-snapshot="todo">
             {{ if .JSON.String "notice" }}<p class="color-subdue">{{ .JSON.String "notice" }}</p>{{ end }}
             {{ if .JSON.Bool "stale" }}<p class="color-subdue">Stale · showing the last complete task list.</p>{{ end }}
-            {{ if .JSON.Exists "measuredAt" }}<p class="size-h6 color-subdue">Snapshot {{ .JSON.String "measuredAt" | parseTime "rfc3339" | formatTime "Jan 2, 15:04 MST" }}</p>{{ end }}
+            {{ if and (.JSON.Bool "stale") (.JSON.Exists "measuredAt") }}<p class="size-h6 color-subdue">Snapshot {{ .JSON.String "measuredAt" | parseTime "rfc3339" | formatTime "Jan 2, 15:04 MST" }}</p>{{ end }}
             {{ if and (eq (.JSON.String "state") "ready") (eq (len (.JSON.Array "items")) 0) }}
               <p class="color-subdue">No incomplete tasks.</p>
             {{ else }}
@@ -344,7 +329,7 @@
                 <div class="df-home-snapshot" data-df-snapshot="gse" data-df-symbols="${GSE_SYMBOLS}">
                 {{ if .JSON.String "notice" }}<p class="color-subdue">{{ .JSON.String "notice" }}</p>{{ end }}
                 {{ if .JSON.Bool "stale" }}<p class="color-subdue">Stale · showing previous quotes.</p>{{ end }}
-                {{ if .JSON.Exists "measuredAt" }}<p class="size-h6 color-subdue">Snapshot {{ .JSON.String "measuredAt" | parseTime "rfc3339" | formatTime "Jan 2, 15:04 MST" }}</p>{{ end }}
+                {{ if and (.JSON.Bool "stale") (.JSON.Exists "measuredAt") }}<p class="size-h6 color-subdue">Snapshot {{ .JSON.String "measuredAt" | parseTime "rfc3339" | formatTime "Jan 2, 15:04 MST" }}</p>{{ end }}
                 {{ $want := concat "," (.Options.StringOr "symbols" "") "," }}
                 <ul class="list list-gap-10">
                 {{ range .JSON.Array "items" }}

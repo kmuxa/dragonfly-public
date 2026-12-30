@@ -87,6 +87,16 @@ func main() {
 		http.HandleFunc("/markets/gse", handleGSE)
 		http.HandleFunc("GET /containers", handleContainers)
 		http.HandleFunc("GET /dev", handleDev)
+		http.HandleFunc("GET /ui/hero", handleHero)
+		http.HandleFunc("GET /ui/apps", handleApps)
+		http.HandleFunc("GET /ui/platforms", handlePlatforms)
+		// What the cards show, kept across restarts: an hour of history and your sites' icons.
+		history = newHistory(stateFile("history.json"))
+		favicons = newFaviconFinder(stateFile("icons.json"))
+		host.read()
+		go history.run(control, time.Minute)
+		go svcStats.run(control)
+		go favicons.run()
 		if control != nil {
 			log.Printf("container control: on, through the Docker socket proxy")
 			go control.watch(time.Minute)
@@ -109,6 +119,14 @@ func main() {
 	http.HandleFunc("/status/providers/", handleProviderStatus)
 	log.Printf("bridge listening on %s", addr)
 	log.Fatal(http.ListenAndServe(addr, nil))
+}
+
+// stateFile is a file next to CONTROL_STATE_FILE, "" without one.
+func stateFile(name string) string {
+	if p := os.Getenv("CONTROL_STATE_FILE"); p != "" {
+		return filepath.Join(filepath.Dir(p), name)
+	}
+	return ""
 }
 
 func handleEvents(w http.ResponseWriter, r *http.Request) {

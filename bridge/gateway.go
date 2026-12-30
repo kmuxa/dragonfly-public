@@ -77,7 +77,7 @@ func newGateway(glance, gatus, logs *url.URL, ctl *containerControl, files *file
 			http.Error(w, "Sign in to refresh Home", http.StatusUnauthorized)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"todo": getTodoSnapshot(), "gse": getGSESnapshot()})
+		writeJSON(w, http.StatusOK, map[string]any{"todo": getTodoSnapshot(), "gse": getGSESnapshot(), "hero": renderUI("hero", heroData())})
 	})
 	// Container control: plain HTML forms post here and are sent back
 	// to the page they came from. Off (404) without DOCKER_PROXY_URL.
@@ -130,6 +130,16 @@ func newGateway(glance, gatus, logs *url.URL, ctl *containerControl, files *file
 			log.Print("container control: ", err)
 		} else if err == nil {
 			log.Printf("container control: %s %s", action, name)
+		}
+		return message, err
+	}))
+	// A whole app: each of its parts in turn (apps.go).
+	mux.HandleFunc("POST /api/apps/{id}/{action}", controlRoute(func(ctx context.Context, r *http.Request) (string, error) {
+		id, action := r.PathValue("id"), r.PathValue("action")
+		message, err := ctl.actApp(ctx, id, action)
+		logApp(action, id, err)
+		if err != nil && !errors.Is(err, errInvalidAction) && !errors.Is(err, errNotControllable) {
+			err = fmt.Errorf("couldn't %s %s: %v", action, id, err)
 		}
 		return message, err
 	}))

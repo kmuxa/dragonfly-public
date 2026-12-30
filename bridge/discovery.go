@@ -41,6 +41,9 @@ const (
 	alertLabel  = "svc.alert"  // true/false: alert when it is down (default: by restart policy)
 	groupLabel  = "svc.group"  // the heading it appears under in Dev
 	healthLabel = "svc.health" // an http(s) URL to check instead of the container state
+	parentLabel = "svc.parent" // the id of the service it belongs to, whose card shows it
+	iconLabel   = "svc.icon"   // si:, di:, sh: or mdi: name, or a URL
+	nameLabel   = "svc.name"   // how it is written on its card
 )
 
 var (
@@ -63,6 +66,12 @@ type serviceManifest struct {
 	Icon        string `json:"icon"`      // si:/di:/sh:/mdi: name or URL; default di:<id>
 	Role        string `json:"role"`      // "metrics" or "logs": its url is the Metrics or Logs link of Dev rows
 	Alert       *bool  `json:"alert"`     // alert when it is down; default: yes for units and health checks
+	Name        string `json:"name"`      // how it is written on its card; default: from the id
+	Parent      string `json:"parent"`    // the id of the service it belongs to: shown inside that card
+	Version     string `json:"version"`   // shown on its card
+	Path        string `json:"path"`      // its folder, whose size the host timer measures
+	// Figures for its card, read every minute from an address on this server.
+	Stats *statsSource `json:"stats"`
 }
 
 // readManifests reads every *.json in dir, in name order. A bad file is
@@ -113,6 +122,13 @@ func readManifest(path string) (serviceManifest, error) {
 		return m, fmt.Errorf("invalid container %q", m.Container)
 	case m.Role != "" && m.Role != "metrics" && m.Role != "logs":
 		return m, fmt.Errorf("role must be metrics or logs, not %q", m.Role)
+	case m.Parent != "" && !idRE.MatchString(m.Parent):
+		return m, fmt.Errorf("invalid parent %q", m.Parent)
+	}
+	if m.Stats != nil {
+		if err := m.Stats.check(); err != nil {
+			return m, fmt.Errorf("stats: %w", err)
+		}
 	}
 	return m, nil
 }
@@ -142,6 +158,16 @@ type hostFact struct {
 	Unit  string `json:"unit"`
 	HTTP  int    `json:"http"`
 	Error string `json:"error"`
+	// What a running unit uses; CPU is % of one CPU over the last minute.
+	Memory     uint64  `json:"memory"`
+	MemoryMax  uint64  `json:"memoryMax"` // 0: no limit
+	CPUPercent float64 `json:"cpuPercent"`
+	Tasks      uint64  `json:"tasks"`
+	Restarts   int     `json:"restarts"`
+	Since      string  `json:"since"`      // when it started
+	LastRun    string  `json:"lastRun"`    // timers: when its job last ran…
+	LastResult string  `json:"lastResult"` // …and systemd's result, "success" when it went well
+	Size       uint64  `json:"size"`       // bytes in the manifest's path
 }
 
 func readFacts(path string) *hostFacts {
@@ -173,6 +199,13 @@ type serverService struct {
 	Alert  bool
 	Paused bool // stopped from the dashboard
 	DNS    *dnsCheck
+
+	// For its card (apps.go).
+	Name, Parent, Version string
+	Project, Compose      string   // Compose project and service
+	DependsOn             []string // Compose services it starts after
+	Image, ImageID        string
+	Manifest              bool // a manifest describes it
 }
 type dnsCheck struct{ Server, Name string }
 
@@ -244,7 +277,9 @@ func buildServer(containers []discoveredContainer, manifests []serviceManifest, 
 			label = name
 		}
 		s := serverService{ID: label, Label: label, Group: group, Container: name, State: c.State, Health: c.health(), Paused: paused,
-			URL: safeURL(c.Labels[urlLabel]), HealthURL: safeURL(c.Labels[healthLabel]), Alert: c.alwaysOn(), Description: shortImage(c.Image)}
+			URL: safeURL(c.Labels[urlLabel]), HealthURL: safeURL(c.Labels[healthLabel]), Alert: c.alwaysOn(), Description: shortImage(c.Image),
+			Name: strings.TrimSpace(c.Labels[nameLabel]), Parent: strings.TrimSpace(c.Labels[parentLabel]), Icon: strings.TrimSpace(c.Labels[iconLabel]),
+			Project: c.Labels["com.docker.compose.project"], Compose: c.service(), DependsOn: dependsOn(c.Labels), Image: c.Image, ImageID: c.ImageID}
 		if g := strings.TrimSpace(c.Labels[groupLabel]); g != "" {
 			s.Group = g
 		}
@@ -296,8 +331,25 @@ func buildServer(containers []discoveredContainer, manifests []serviceManifest, 
 	return out
 }
 
+// dependsOn reads Compose's own label, "db:service_healthy:false,redis:…".
+func dependsOn(labels map[string]string) []string {
+	var out []string
+	for _, item := range splitList(labels["com.docker.compose.depends_on"]) {
+		name, _, _ := strings.Cut(item, ":")
+		out = append(out, name)
+	}
+	return out
+}
+
 func (s *serverService) merge(m serviceManifest) {
-	s.ID, s.Label = m.ID, m.ID
+	s.ID, s.Label, s.Manifest = m.ID, m.ID, true
+	if m.Name != "" {
+		s.Name = m.Name
+	}
+	if m.Parent != "" {
+		s.Parent = m.Parent
+	}
+	s.Version = m.Version
 	if m.Description != "" {
 		s.Description = m.Description
 	}
@@ -334,9 +386,6 @@ func (s *serverService) decide() {
 		s.Check = "host"
 	case s.Container != "":
 		s.Check = "container"
-	}
-	if s.Icon == "" {
-		s.Icon = "di:" + strings.ToLower(s.ID)
 	}
 }
 
@@ -691,6 +740,7 @@ func loadOthers(gatus []gatusStatus, snap *serverSnapshot) deploymentEnvironment
 				s.GatusURL = gatusEndpointURL(endpoint.Key)
 			}
 			applyGatusResult(&s.serviceStatus, *endpoint, check)
+			s.Checks = endpoint.checks()
 			if s.MeasuredAt != nil && s.Fresh && description != "" {
 				s.Description = description + " · " + s.Description
 			}
@@ -702,10 +752,9 @@ func loadOthers(gatus []gatusStatus, snap *serverSnapshot) deploymentEnvironment
 	if snap != nil {
 		for _, svc := range snap.Services {
 			serverGroups[svc.Group] = true
-			r := row(svc.Group, svc.ID, svc.Label, svc.Description, svc.URL, svc.Icon, svc.checkLabel())
-			// Not every service has a dashboard icon; fall back to a generic one.
-			r.IconFallback = iconURL("mdi:application-outline")
+			r := row(svc.Group, svc.ID, svc.Label, svc.Description, svc.URL, "", svc.checkLabel())
 			r.container, r.serviceID, r.unit = svc.Container, svc.ID, svc.Unit
+			r.service = &svc
 			env.Services = append(env.Services, r)
 		}
 	}

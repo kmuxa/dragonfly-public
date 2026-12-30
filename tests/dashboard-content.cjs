@@ -48,6 +48,7 @@ const origin = process.env.SEARCH_TEST_ORIGIN || 'http://127.0.0.1:8003';
       widget('My events').querySelector('.widget-content').innerHTML = '<ul class="list"><li class="df-event"><p class="color-highlight">Needle event</p><p>Accra conference</p></li></ul>';
       widget('Remote jobs').querySelector('.widget-content').innerHTML = '<ul class="list"><li><a href="https://example.org/job">Needle job</a><p>Unique employer</p></li></ul>';
       doc.querySelector('[data-df-snapshot=todo]').innerHTML = `<ul class="list collapsible-container" data-collapse-after="6">${Array.from({ length: 8 }, (_, i) => `<li class="df-task df-task-p4" data-df-key="fixture${i}"><a href="https://app.todoist.com/app/task/fixture${i}">${i === 7 ? 'Needle task' : 'Task ' + i}</a><p>Due 2026-12-01</p></li>`).join('')}</ul><p class="df-home-refresh-status"></p>`;
+      doc.querySelector('[data-df-snapshot=gse]').innerHTML = '<ul class="list"><li class="df-quote"><a class="color-highlight" href="https://example.org/GCB">GCB</a><span class="df-quote-price">10.00</span></li></ul><p class="df-home-refresh-status"></p>';
       return doc.body.innerHTML;
     }, await homeResponse.text());
     await context.route('**/api/pages/home/content/', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: home }));
@@ -120,14 +121,17 @@ const origin = process.env.SEARCH_TEST_ORIGIN || 'http://127.0.0.1:8003';
     assert.equal(requests, 1, 'Hidden Home skips refresh');
     console.log('Content descriptions, channels, tasks/jobs/events, inactive tabs, collapsed items, cross-page anchors, selective refresh/failure/visibility preservation passed');
 
-    const themes = ['sigina', 'teal-city', 'catppuccin-macchiato', 'tucan', 'default-light'];
+    // Wolf, Midnight, Aurora, Dusk, Daylight, Paper; the photo behind each, if any.
+    const themes = { default: 'pexels-matej', 'default-dark': 'bg-midnight', aurora: 'bg-aurora', dusk: 'bg-dusk', 'default-light': 'bg-daylight', paper: '' };
     const output = process.env.DASHBOARD_SCREENSHOTS;
     if (output) fs.mkdirSync(output, { recursive: true });
     let combinations = 0;
-    for (const theme of themes) {
+    // DASHBOARD_THEMES=default,paper checks only those, to run the matrix in parts.
+    const chosen = (process.env.DASHBOARD_THEMES || Object.keys(themes).join(',')).split(',');
+    for (const [theme, photo] of Object.entries(themes).filter(([key]) => chosen.includes(key))) {
       assert.equal((await context.request.post(`${origin}/api/set-theme/${theme}`)).status(), 200);
       for (const slug of ['home', 'apps', 'platforms']) {
-        for (const width of [390, 1280]) {
+        for (const width of [390, 1440]) {
           // Release page history/renderers between large photo layouts.
           await page.close();
           page = await context.newPage();
@@ -140,18 +144,19 @@ const origin = process.env.SEARCH_TEST_ORIGIN || 'http://127.0.0.1:8003';
           assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
           const style = await page.evaluate(() => ({
             overflow: document.documentElement.scrollWidth > innerWidth,
-            image: getComputedStyle(document.body).backgroundImage,
+            image: getComputedStyle(document.body, '::before').backgroundImage,
             accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
             primary: getComputedStyle(document.documentElement).getPropertyValue('--color-primary').trim(),
-            blur: getComputedStyle(document.querySelector('.widget-content')).backdropFilter,
+            search: document.querySelector('.df-search').getBoundingClientRect().bottom,
+            header: document.querySelector('.header').getBoundingClientRect().bottom,
+            icons: [...document.querySelectorAll('.df-app > header .df-ic, .df-platform > .df-ic')].filter((icon) => !icon.getAttribute('src') && !icon.textContent).length,
           }));
           assert.equal(style.overflow, false, `${slug}/${theme}/${width}`);
           assert.equal(style.accent, style.primary);
-          if (theme === 'sigina') {
-            assert(style.image.includes('pexels-matej') && !style.image.includes('gradient'));
-            assert.equal(style.blur, 'none');
-          } else assert.equal(style.image, 'none');
-          if (output && theme !== 'default-light') await page.screenshot({ path: `${output}/${slug}-${theme}-${width}.png`, animations: 'disabled' });
+          assert(photo ? style.image.includes(photo) : style.image === 'none', `${theme}: ${style.image}`);
+          assert.equal(style.icons, 0, 'Every card has an icon or a letter');
+          if (width > 1189) assert(style.search < style.header, 'Search sits in the top bar');
+          if (output) await page.screenshot({ path: `${output}/${slug}-${theme}-${width}.png`, animations: 'disabled' });
           combinations++;
         }
       }
@@ -162,17 +167,19 @@ const origin = process.env.SEARCH_TEST_ORIGIN || 'http://127.0.0.1:8003';
       await search(term);
       assert((await options.count()) > 0, term);
       await options.first().click();
-      assert(await page.locator(`.mobile-navigation-input[value="${column}"]`).isChecked());
+      // The column opens on the hashchange event, which comes after the click.
+      await page.waitForSelector(`.mobile-navigation-input[value="${column}"]:checked`, { state: 'attached', timeout: 5000 });
+      await page.waitForSelector('.df-search-target');
       assert(await page.locator('.df-search-target').isVisible(), `Phone column opens for ${term}`);
     }
     console.log('Phone task/video/quote targets open the containing column');
-    for (const removed of ['daylight', 'high-contrast-dark', 'high-contrast-light', 'slate', 'warm-paper', 'transparent', 'frosted']) {
+    for (const removed of ['sigina', 'teal-city', 'catppuccin-macchiato', 'tucan', 'daylight', 'high-contrast-dark', 'high-contrast-light', 'slate', 'warm-paper', 'transparent', 'frosted']) {
       await context.addCookies([{ name: 'theme', value: removed, url: origin }]);
       await visit('home');
       assert.equal(await page.locator('html').getAttribute('data-theme'), 'default');
-      assert((await page.evaluate(() => getComputedStyle(document.body).backgroundImage)).includes('pexels-matej'));
+      assert((await page.evaluate(() => getComputedStyle(document.body, '::before').backgroundImage)).includes('pexels-matej'));
     }
     assert.deepEqual(errors, []);
-    console.log(`${combinations} desktop/mobile page/theme combinations; persisted selections and all seven removed-theme fallbacks passed`);
+    console.log(`${combinations} desktop/mobile page/theme combinations; persisted selections and all removed-theme fallbacks passed`);
   } finally { await browser.close(); }
 })().catch((error) => { console.error(error); process.exitCode = 1; });
