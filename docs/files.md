@@ -110,7 +110,9 @@ Before you finish signing up, look for *Eligible* on the page. If it says *Not e
 Turn off any VPN, browser VPN, iCloud Private Relay or Tailscale *exit node* (Tailscale without an exit
 node doesn't change how websites see you), or use another connection, and look again. If you already
 have an account with 0 B and think it was misjudged, write to [Filen's support](https://filen.io/support)
-with the approximate time you signed up and your connection details.
+with the approximate time you signed up and your connection details. Don't delete it first: we found
+nothing from Filen on whether the same email can sign up again. To switch to another account, run
+`./install.sh --files`, choose `e` for the old one and enter the new email, password and API key.
 
 ## Set it up on the server
 
@@ -161,13 +163,17 @@ again when you're ready for it.
 Google Drive and pCloud ask *Use web browser to automatically authenticate rclone with remote?*. A
 server usually has no browser, so use the one on your computer, in either of these ways:
 
-- **`y`, through an SSH tunnel** (nothing to install or paste). On your computer, in a second
-  terminal, run this and leave it open. Over Tailscale, use the server's Tailscale name:
-  ```bash
-  ssh -L 53682:localhost:53682 YOU@SERVER
-  ```
-  Then answer `y` on the server and open the `http://127.0.0.1:53682/auth?state=…` link it prints
-  in your computer's browser. Sign in, and rclone on the server says *Got code*.
+- **`y`, through an SSH tunnel** (easiest: nothing to install or paste).
+  1. On the computer with your browser, open a second terminal (on Windows, PowerShell), run this
+     and leave it open. The installer prints it with your own user and address filled in:
+     ```bash
+     ssh -L 53682:localhost:53682 YOU@SERVER
+     ```
+     `YOU@SERVER` is what you normally use to reach the server, such as its Tailscale name. Add
+     `-p PORT` if its SSH port isn't 22. If the browser is on the server itself, skip this step.
+  2. Answer `y` on the server. rclone prints a `http://127.0.0.1:53682/auth?state=…` link.
+  3. Open that link in your computer's browser, sign in and allow access. rclone on the server says
+     *Got code*. You can close the second terminal.
 - **`n`, with rclone on your computer** ([install it](https://rclone.org/install/), the same version
   if you can). The server prints a command such as `rclone authorize "pcloud"`. Run it on your
   computer and sign in. It prints a long token between `--->` and `<---End paste`: copy all of it,
@@ -176,6 +182,18 @@ server usually has no browser, so use the one on your computer, in either of the
 
 pCloud keeps each account in the US or the EU. With the tunnel, rclone notices which by itself; with
 a pasted token, the installer tries both.
+
+If you get stuck:
+
+| What you see | What to do |
+|---|---|
+| `client_id>` or `client_secret>` for pCloud | Press Enter. Blank is right, and isn't why a token is empty |
+| `config_token>`, and you don't have rclone on your computer | You answered `n`. Press Ctrl+C, run `./install.sh --files` again, answer `n` to *Add or change cloud accounts*, and `y` when rclone asks about the browser |
+| The link doesn't open | The tunnel is closed or runs on another computer than the browser. Start it again there and reload the link |
+| The tunnel says *connect failed: Connection refused* | rclone isn't waiting yet. Answer `y` on the server first, then open the link it prints |
+| The tunnel says *Address already in use* | An earlier tunnel or an rclone on your computer is still open. Close it and try again |
+| The tunnel says *administratively prohibited* | The server's SSH doesn't allow tunnels (`AllowTcpForwarding no`). Use `n` instead |
+| An account is listed as *not signed in yet* | You needn't edit it. Run `./install.sh --files` and answer `n` to *Add or change cloud accounts*: it asks for what's missing |
 
 **3. Choose the groups.** The installer lists your accounts and asks for group A (the library),
 group B (the mirror), and any accounts to show in the file manager only. It saves your answers
@@ -386,6 +404,9 @@ On the phone, in Termux: `dragonfly-backup run` (back up now), `dragonfly-backup
   - *The provider gives this account no storage* (Filen shows 0 B): see
     [Filen and its free 10 GB](#filen-and-its-free-10-gb). It does no harm where it is, since nothing is
     saved there. To stop using it, delete it in rclone (`./install.sh --files`, then `d`).
+- **A provider's own website fails or stalls when you sign in.** Wait a few minutes between tries: a
+  burst of sign-ins can look like an attack. If other sites stall at the same moments, it's your
+  internet connection.
 - **The file manager says "failed to list objs … connection refused".** No account is connected yet,
   or files-sync isn't running. `./install.sh --status` says which.
 - **The mirror is out of room.** Group B can't hold everything in the library: add an account to it
