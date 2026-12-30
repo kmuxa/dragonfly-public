@@ -80,7 +80,7 @@ provider's current terms):
 | Mega | about 20 GB | yes (`mega`) | Your existing files stay where they are. Backups go in a `Dragonfly` folder, and the rest of the account shows in the file manager. Free accounts have a transfer quota. |
 | Koofr | about 10 GB | yes (`koofr`) | Sign in with an app password from Koofr's settings, not your normal password. |
 | pCloud | about 10 GB | yes (`pcloud`) | Signs in through the browser (see below). |
-| Filen | about 10 GB, or none | yes (`filen`) | Open source and end-to-end encrypted. Needs an API key too. Since early 2026 a new account gets the free 10 GB only if Filen's sign-up page says it's *Eligible*: sign-ups through a VPN, proxy, Tor or hosting network [get none](https://filen.io/hub/free-10-gb-at-signup-eligibility-check-before-creating-an-account/). |
+| Filen | about 10 GB, or none | yes (`filen`) | Open source and end-to-end encrypted. Needs an API key too. Since early 2026 a new account gets the free 10 GB only if the sign-up page says *Eligible*. **Check that before you finish:** it's never added later (see [Filen and its free 10 GB](#filen-and-its-free-10-gb)). |
 | Google Drive | 15 GB, shared with Gmail and Photos | yes (`drive`) | Signs in through the browser (see below). |
 | Icedrive | 10 GB | **no** | rclone has no Icedrive driver, and WebDAV is for paid plans only, so a free Icedrive can't be part of this. Use it by hand, or not at all. |
 | Degoo | 100 GB | **no** | No API for rclone. To move your files off it, add Degoo as a storage in the file manager (OpenList has a Degoo driver), copy what you want into `Library/Keep/`, then close the account. |
@@ -88,10 +88,29 @@ provider's current terms):
 **One free account per provider.** Most allow one per person. Several can get them all suspended
 (see [How it uses your accounts](#how-it-uses-your-accounts)).
 
+**A family can share one Dragonfly**, each person with their own accounts. The library is then one
+shared space: a person's photos can land in anyone's account, and whoever can open the file manager
+sees everything.
+
 **Splitting the groups:** give each group about the same free space, since the mirror has to hold
 everything in the library. With the accounts above, a fair split is group A = Mega + Koofr
 (about 30 GB) and group B = Google Drive + pCloud + Filen (about 35 GB). That gives you about
 30 GB of backups, two copies of each. You can add accounts later.
+
+### Filen and its free 10 GB
+
+Filen judges the connection you sign up with, once, and [doesn't add the space
+afterwards](https://filen.io/hub/free-10-gb-at-signup-eligibility-check-before-creating-an-account/).
+The account is still created, and shows 0 B. Connections that look like a VPN, proxy or hosting
+network don't qualify. By its own account, some ordinary ones are flagged too: office, campus or public Wi-Fi, and
+carrier-grade NAT, where an internet provider shares one address among many customers. So it can happen
+without a VPN, and Filen doesn't tell you by email.
+
+Before you finish signing up, look for *Eligible* on the page. If it says *Not eligible*, stop there.
+Turn off any VPN, browser VPN, iCloud Private Relay or Tailscale *exit node* (Tailscale without an exit
+node doesn't change how websites see you), or use another connection, and look again. If you already
+have an account with 0 B and think it was misjudged, write to [Filen's support](https://filen.io/support)
+with the approximate time you signed up and your connection details.
 
 ## Set it up on the server
 
@@ -161,6 +180,11 @@ a pasted token, the installer tries both.
 **3. Choose the groups.** The installer lists your accounts and asks for group A (the library),
 group B (the mirror), and any accounts to show in the file manager only. It saves your answers
 in `~/.config/dragonfly/files/files.json`.
+
+**To add an account later,** run `./install.sh --files`, answer `y` to *Add or change cloud accounts*,
+add it with `n`, and quit with `q`. Answer `y` to *Keep these groups?* and the installer asks only where
+the new one goes. To change an account, use `e` instead; to delete one, `d`, and it's taken out of the
+groups for you. Your other accounts and settings stay as they are.
 
 **4. It starts.** files-sync checks every account and its free space, copies the library to the
 mirror (empty the first time), sets up the file manager and builds its search index. Watch it work:
@@ -359,9 +383,9 @@ On the phone, in Termux: `dragonfly-backup run` (back up now), `dragonfly-backup
     See [Signing in through a browser](#signing-in-through-a-browser).
   - *Google Drive's sign-in expires every 7 days*: your Google app is still in *Testing*. In the
     Google Cloud console, open *Audience* and choose *Publish app*, then sign in once more.
-  - *The provider gives this account no storage* (Filen shows 0 B): the account was made through a
-    connection Filen doesn't give free space to, and Filen doesn't add it later. Use another account,
-    or buy storage, and take this one out of `files.json`.
+  - *The provider gives this account no storage* (Filen shows 0 B): see
+    [Filen and its free 10 GB](#filen-and-its-free-10-gb). It does no harm where it is, since nothing is
+    saved there. To stop using it, delete it in rclone (`./install.sh --files`, then `d`).
 - **The file manager says "failed to list objs … connection refused".** No account is connected yet,
   or files-sync isn't running. `./install.sh --status` says which.
 - **The mirror is out of room.** Group B can't hold everything in the library: add an account to it
