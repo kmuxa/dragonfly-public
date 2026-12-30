@@ -603,6 +603,16 @@ class SearchTest(Files):
         self.assertEqual((df.read_state()["search"]["state"], df.read_state()["search"]["items"]), ("ok", 42))
         self.assertEqual(self.run_search({"is_done": True, "obj_count": 42}, 3), [])
 
+    def test_a_build_cut_short_by_a_restart_is_done_again(self):
+        df.refresh_accounts(self.cfg)
+        self.run_search({"is_done": True})
+        df.after_a_restart()  # OpenList then calls it done, with only some of the accounts
+        self.assertEqual(self.run_search({"is_done": True, "obj_count": 12}), [("/api/admin/index/build", {})])
+        self.assertEqual(df.read_state()["search"]["state"], "building")
+        self.run_search({"is_done": True, "obj_count": 42})
+        df.after_a_restart()
+        self.assertEqual(self.run_search({"is_done": True, "obj_count": 42}), [])
+
     def test_only_what_changed_is_renewed(self):
         df.refresh_accounts(self.cfg)
         self.run_search({"is_done": True})
