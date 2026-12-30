@@ -269,7 +269,8 @@
     const link = (href, text) => h("a", { href, target: "_blank", rel: "noreferrer" }, text);
     const device = phone.updatedAt
       ? [head("smartphone", phone.device || "Phone", "Camera and Keep"), h("ul", { class: "df-phone list" }, h("li", {}, icon("history"), "Last backup ", time(phone.updatedAt)), h("li", {}, icon("arrow-up-from-line"), `${phone.uploaded || 0} uploaded`),
-        phone.deleteOn === false ? h("li", {}, icon("smartphone"), "Everything stays on the phone") : h("li", {}, icon("trash-2"), `${phone.waitingToDelete || 0} on the phone, removed after ${phone.keepDays || 30} days`)), phone.error ? h("p", { class: "color-negative size-h6" }, phone.error) : ""]
+        phone.deleteOn === false ? h("li", {}, icon("smartphone"), "Everything stays on the phone") : h("li", {}, icon("trash-2"), `${phone.waitingToDelete || 0} on the phone, removed after ${phone.keepDays || 30} days`),
+        phone.staying && phone.deleteOn !== false ? h("li", {}, icon("smartphone"), `${phone.staying.toLocaleString()} in "On my phone", never removed`) : ""), phone.error ? h("p", { class: "color-negative size-h6" }, phone.error) : ""]
       : [head("smartphone", "Phone", "Not set up yet"), h("details", { "data-keep": "phone" }, h("summary", {}, "Set it up"), h("ol", {},
         h("li", {}, "Install ", link("https://f-droid.org/packages/com.termux/", "Termux"), " and ", link("https://f-droid.org/packages/com.termux.api/", "Termux:API"), " from F-Droid (not Google Play)."),
         h("li", {}, "On the server: ", words("./install.sh --files-phone")), h("li", {}, "Do what it prints, on the phone.")))];

@@ -36,7 +36,7 @@ Run these from the repository root unless indicated:
 - `docker build -t dragonfly .`: build the complete dashboard image.
 - `docker run --rm --name dragonfly-local --cpus 1 --memory 512m --env-file .env -p 127.0.0.1:8000:8000 dragonfly`: serve the dashboard at `http://localhost:8000`.
 - Inside `bridge/`, run `go test ./...` for tests, `go test -cover ./...` for coverage, and `go vet ./...` for static checks. Its `go.mod` requires Go 1.27.0.
-- Dragonfly Files: `docker build -t dragonfly-files:test deploy/files`, then `docker run --rm -v "$PWD/deploy/files":/src -w /src --entrypoint python3 dragonfly-files:test -m unittest` (rclone's local backend stands in for cloud accounts). Check the phone script with `shellcheck -S warning deploy/files/phone/dragonfly-backup.sh`.
+- Dragonfly Files: `docker build -t dragonfly-files:test deploy/files`, then `docker run --rm -v "$PWD/deploy/files":/src -w /src --entrypoint python3 dragonfly-files:test -m unittest` (rclone's local backend stands in for cloud accounts). Check the phone script with `shellcheck -S warning deploy/files/phone/*.sh` and its test, `docker run --rm -v "$PWD/deploy/files":/src:ro --entrypoint sh dragonfly-files:test /src/phone/test_backup.sh`.
 
 ## Coding Style & Naming Conventions
 

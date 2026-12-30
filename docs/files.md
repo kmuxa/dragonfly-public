@@ -39,9 +39,10 @@ small disk is fine.
 ## How it fits together
 
 ```
- Android phone (Termux, hourly on Wi-Fi)          Telegram bot
-   camera  ─┐                                         │
-   /Keep   ─┴── rclone ──►  Group A: the library  ◄───┘   (Mega + Koofr, pooled into one drive)
+ Android phone (Termux, hourly on Wi-Fi)           Telegram bot
+   camera       ─┐                                       │
+   Keep         ─┤                                       │
+   On my phone  ─┴ rclone ──►  Group A: the library  ◄───┘   (Mega + Koofr, pooled into one drive)
                                   │
                  sync (files-sync), soon after changes and nightly
                                   ▼
@@ -60,6 +61,7 @@ Keep/Links/2026-12/2026-12-29 101500 example.com.md      links you kept
 Keep/Notes/2026-12/2026-12-29 101500 Remember the….md    notes and captions
 Keep/WhatsApp/<chat>/<date>/index.html (+ media/, chat.txt, export.zip)
 Keep/_Inbox/…        new arrivals, sorted every hour
+On my phone/…        what also stays on the phone
 .status/             phone.json and server.json, how the phone and server talk
 ```
 
@@ -244,7 +246,7 @@ Android only (an iPhone can't run this in the background). It takes about ten mi
    bash ~/dragonfly-backup.sh setup
    ```
    `setup` installs rclone, jq and the Termux:API tools, and asks for storage access (allow it).
-   It creates `/sdcard/Keep`, adds the share handlers and schedules the backup hourly on Wi‑Fi.
+   It creates `/sdcard/Keep` and `/sdcard/DCIM/On my phone`, adds the share handlers and schedules the backup hourly on Wi‑Fi.
 4. Run the first backup by hand with Termux open. Android stops background jobs after about ten
    minutes, and the first run uploads everything:
    ```bash
@@ -393,8 +395,19 @@ Free space comes first, too:
 
 ## When files leave the phone
 
-The hourly job looks in two places only: the camera's own folder (`/sdcard/DCIM/Camera`, not the folders
-inside it) and `/sdcard/Keep`. Screenshots, downloads and WhatsApp stay out of it.
+The hourly job looks in three places only. Screenshots, downloads and WhatsApp stay out of it.
+
+| On the phone | In the library | Removed from the phone? |
+|---|---|---|
+| The camera's own folder, `DCIM/Camera` (not the folders inside it) | `Camera/<year>/<month>` | yes, as below |
+| `Keep`: anything you want filed in the library | `Keep/…`, sorted by type | yes, as below |
+| `DCIM/On my phone`: what you want to carry with you | `On my phone/…` | **never** |
+
+**To keep something on the phone,** move it to the *On my phone* album, before or after it's backed up. A photo
+that was already backed up isn't uploaded again and stays where it is in the library. Move it back to the camera's
+folder, and the usual rules apply again. `setup` makes the folder, but gallery apps list it only once something is in
+it: move the first photo there with your phone's Files app. To never remove anything at all, set `DELETE=0`
+(see [Settings](#settings)).
 
 A file is removed from the phone only when all of these hold:
 
@@ -402,12 +415,8 @@ A file is removed from the phone only when all of these hold:
 2. a later sync finished with everything copied, so a second copy exists (the server records in
    `.status/server.json` up to when that is so, and what arrives during a sync isn't counted);
 3. it is older than `KEEP_DAYS` (30);
-4. it hasn't changed since it was uploaded.
-
-**To keep something on the phone,** move it to another album or folder, such as `Pictures/On my phone`. Do that
-after it's backed up: what is moved before then isn't uploaded. `/sdcard/Keep` is not for this. It means *keep
-in the library*, and is emptied in the same way. To never remove anything, set `DELETE=0` (see
-[Settings](#settings)).
+4. it hasn't changed since it was uploaded;
+5. it is in the camera's folder or in `Keep` at that moment.
 
 The gallery forgets removed files, and they stay in the library and the mirror. Deleting
 something from the library doesn't delete the mirror's copy straight away: the next sync moves
@@ -441,7 +450,7 @@ it to the mirror's `.trash/<date>/`, which is emptied after 30 days (see [Syncin
 `FILES_ADMIN_PASSWORD`, `FILES_WEBDAV_PASSWORD` and `FILES_CONTROL_TOKEN`.
 
 **Phone:** `~/.config/dragonfly-backup/config` in Termux: `CAMERA_DIRS` (default
-`/sdcard/DCIM/Camera`), `KEEP_DIR` (`/sdcard/Keep`), `KEEP_DAYS` (30), `DELETE` (`0` never removes
+`/sdcard/DCIM/Camera`), `KEEP_DIR` (`/sdcard/Keep`), `STAY_DIR` (`/sdcard/DCIM/On my phone`; `""` for none), `KEEP_DAYS` (30), `DELETE` (`0` never removes
 anything), `CHARGING_ONLY` (`1` waits for the charger too; run `dragonfly-backup setup` after
 changing it), `KEEP_FREE_MB` (space left free in the library, 200).
 
