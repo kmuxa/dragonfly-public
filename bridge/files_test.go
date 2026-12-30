@@ -89,8 +89,16 @@ func TestGatewayFiles(t *testing.T) {
 		t.Fatalf("the token should be reused; logged in %d times", logins)
 	}
 
-	// A wrong password still shows the browser (its own login page), unsigned.
-	bad := newGateway(glanceURL, glanceURL, nil, nil, newFilesProxy(openlistURL, "wrong", "https://dash.example.com"))
+	// A wrong password still shows the browser (its own login page), unsigned,
+	// and isn't sent again and again: OpenList locks out repeated failures.
+	wrong := newFilesProxy(openlistURL, "wrong", "https://dash.example.com")
+	for range 10 {
+		wrong.adminToken(t.Context())
+	}
+	if logins != 2 {
+		t.Fatalf("a refused sign-in was repeated: %d", logins-1)
+	}
+	bad := newGateway(glanceURL, glanceURL, nil, nil, wrong)
 	r := httptest.NewRequest("GET", "/files/", nil)
 	r.Header.Set("X-Forwarded-Email", "me@example.com")
 	r.Header.Set("Cookie", "glance=ok")
@@ -142,6 +150,18 @@ func TestFilesView(t *testing.T) {
 	if phone.Label != "Phone" || !strings.Contains(phone.Text, "Pixel 9") || !strings.Contains(phone.Text, "40 waiting 30 days") || phone.At == "" {
 		t.Fatalf("phone line %+v", phone)
 	}
+
+	// What the monthly check missed counts until the next sync.
+	two := 2
+	s.Health.Missing = &two
+	if v = buildFilesView(&s, now); v.State != "ok" {
+		t.Fatalf("a sync since the check: %q %q", v.State, v.Summary)
+	}
+	s.Health.LastRun = "2026-12-29T09:00:00Z"
+	if v = buildFilesView(&s, now); v.State != "warn" || !strings.Contains(v.Summary, "differs") {
+		t.Fatalf("missing from the mirror: %q %q", v.State, v.Summary)
+	}
+	s.Health.Missing = new(int)
 
 	// A phone that went quiet, then a failed mirror: the worst one is the summary.
 	s.Phone.UpdatedAt = "2026-12-10T10:00:00Z"
@@ -205,5 +225,152 @@ func TestLoadFilesView(t *testing.T) {
 	t.Setenv("FILES_STATUS_FILE", path)
 	if v := loadFilesView(); v == nil || v.URL != "/files/" || len(v.Lines) == 0 {
 		t.Fatalf("status: %+v", v)
+	}
+}
+
+func TestFilesControl(t *testing.T) {
+	glance := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Cookie") != "glance=ok" {
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
+		}
+	}))
+	defer glance.Close()
+	got := make(chan string, 10)
+	sync := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer tok" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.ContentLength < 0 {
+			t.Errorf("%s came without its length, which files-sync needs", r.URL.Path)
+		}
+		body, _ := io.ReadAll(r.Body)
+		got <- r.Method + " " + r.URL.RequestURI() + " " + string(body)
+		if r.URL.Path == "/stop" {
+			w.WriteHeader(http.StatusConflict)
+			io.WriteString(w, `{"ok":false,"message":"No sync is running"}`)
+			return
+		}
+		io.WriteString(w, `{"ok":true}`)
+	}))
+	defer sync.Close()
+	code := "200"
+	openlist := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/files/api/auth/login" {
+			io.WriteString(w, `{"code":200,"data":{"token":"t"}}`)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		w.Header().Set("X-Body", string(body))
+		io.WriteString(w, `{"code":`+code+`}`)
+	}))
+	defer openlist.Close()
+	glanceURL, _ := url.Parse(glance.URL)
+	openlistURL, _ := url.Parse(openlist.URL)
+	syncURL, _ := url.Parse(sync.URL)
+	const origin = "https://dash.example.com"
+	files := newFilesProxy(openlistURL, "secret", origin)
+	files.control = &filesControl{base: syncURL, token: "tok", client: http.DefaultClient}
+	gateway := newGateway(glanceURL, glanceURL, nil, nil, files)
+	do := func(method, path, cookie, from, body string, header ...string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("X-Forwarded-Email", "me@example.com")
+		r.Header.Set("Cookie", cookie)
+		r.Header.Set("Origin", from)
+		for i := 0; i+1 < len(header); i += 2 {
+			r.Header.Set(header[i], header[i+1])
+		}
+		w := httptest.NewRecorder()
+		gateway.ServeHTTP(w, r)
+		return w
+	}
+	nothing := func(why string) {
+		t.Helper()
+		select {
+		case g := <-got:
+			t.Fatalf("%s: files-sync got %q", why, g)
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	next := func() string {
+		t.Helper()
+		select {
+		case g := <-got:
+			return g
+		case <-time.After(3 * time.Second):
+			t.Fatal("files-sync heard nothing")
+			return ""
+		}
+	}
+
+	if w := do("GET", "/api/files/activity?kind=you", "glance=ok", "", ""); w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("activity: %d", w.Code)
+	}
+	if g := next(); g != "GET /activity?kind=you " {
+		t.Fatalf("passed on %q", g)
+	}
+	if w := do("POST", "/api/files/pause", "glance=ok", origin, `{"for":"1h"}`); w.Code != 200 {
+		t.Fatalf("pause: %d", w.Code)
+	}
+	if g := next(); g != `POST /pause {"for":"1h"}` {
+		t.Fatalf("passed on %q", g)
+	}
+	if w := do("POST", "/api/files/stop", "glance=ok", origin, ""); w.Code != 409 || !strings.Contains(w.Body.String(), "No sync is running") {
+		t.Fatalf("a refusal keeps its reason: %d %s", w.Code, w.Body)
+	}
+	next()
+	for _, c := range []struct {
+		method, path, cookie, origin string
+		code                         int
+	}{
+		{"GET", "/api/files/state", "glance=no", "", 401},
+		{"POST", "/api/files/sync", "glance=no", origin, 401},
+		{"POST", "/api/files/sync", "glance=ok", "", 403},
+		{"POST", "/api/files/sync", "glance=ok", "https://evil.example.com", 403},
+		{"GET", "/api/files/sync", "glance=ok", origin, 404},   // acting takes a POST
+		{"POST", "/api/files/event", "glance=ok", origin, 404}, // only the gateway reports changes
+	} {
+		if w := do(c.method, c.path, c.cookie, c.origin, "{}"); w.Code != c.code {
+			t.Fatalf("%s %s from %q: got %d, want %d", c.method, c.path, c.origin, w.Code, c.code)
+		}
+	}
+	nothing("refused requests")
+
+	// What you change in the file manager is noted, once it worked.
+	body := `{"src_dir":"/Library/Camera","dst_dir":"/Library/Trips","names":["a.jpg"]}`
+	if w := do("POST", "/files/api/fs/move", "glance=ok", origin, body); w.Header().Get("X-Body") != body || w.Body.String() != `{"code":200}` {
+		t.Fatalf("the file manager's own request or answer changed: %q %q", w.Header().Get("X-Body"), w.Body)
+	}
+	if g := next(); g != `POST /event {"action":"move","from":"/Library/Camera","to":"/Library/Trips","names":["a.jpg"]}` {
+		t.Fatalf("noted %q", g)
+	}
+	do("PUT", "/files/api/fs/put", "glance=ok", origin, "data", "File-Path", "%2FLibrary%2FDocs%2Fmy%20cv.pdf")
+	if g := next(); g != `POST /event {"action":"upload","to":"/Library/Docs","names":["my cv.pdf"]}` {
+		t.Fatalf("noted %q", g)
+	}
+	do("POST", "/files/api/fs/rename", "glance=ok", origin, `{"path":"/Library/a.txt","name":"b.txt"}`)
+	if g := next(); g != `POST /event {"action":"rename","from":"/Library","names":["a.txt"],"newName":"b.txt"}` {
+		t.Fatalf("noted %q", g)
+	}
+	do("POST", "/files/api/fs/list", "glance=ok", origin, `{"path":"/"}`)
+	code = "500"
+	do("POST", "/files/api/fs/remove", "glance=ok", origin, `{"dir":"/Library","names":["a"]}`)
+	nothing("looking, or a change that failed")
+
+	files.control.token = "old"
+	if w := do("GET", "/api/files/state", "glance=ok", "", ""); w.Code != 502 || !strings.Contains(w.Body.String(), "install.sh") {
+		t.Fatalf("wrong token: %d %s", w.Code, w.Body)
+	}
+	files.control = nil
+	if w := do("GET", "/api/files/state", "glance=ok", "", ""); w.Code != 503 {
+		t.Fatalf("not set up: %d", w.Code)
+	}
+	off := newGateway(glanceURL, glanceURL, nil, nil, nil)
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "/api/files/state", nil)
+	r.Header.Set("Cookie", "glance=ok")
+	off.ServeHTTP(w, r)
+	if w.Body.String() != "" { // Glance's to answer
+		t.Fatalf("files off: %q", w.Body)
 	}
 }

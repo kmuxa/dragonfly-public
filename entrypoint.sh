@@ -55,6 +55,13 @@ fi
 # server.yml whenever that changes.
 "$BIN_DIR/bridge" -gatus-config "$GATUS_CONFIG_PATH/deployments.yml"
 
+# The Files page is there only when Dragonfly Files is on.
+GLANCE_CONFIG=$CONFIG_DIR/glance.yml
+if [ -z "${FILES_UPSTREAM:-}" ]; then
+  GLANCE_CONFIG=/tmp/dragonfly-glance.yml
+  sed -e '/include: pages\/storage\.yml/d' -e "s#include: pages/#include: $CONFIG_DIR/pages/#" "$CONFIG_DIR/glance.yml" > "$GLANCE_CONFIG"
+fi
+
 # 4. oauth2-proxy: Google login, only the listed emails get in.
 echo "$ALLOWED_EMAILS" | tr ', ' '\n\n' | sed '/^$/d' > /tmp/allowed-emails
 export OAUTH2_PROXY_PROVIDER=google
@@ -77,7 +84,7 @@ export OAUTH2_PROXY_SKIP_AUTH_ROUTES='^/manifest\.json$,^/assets/(app-icon\.png|
 export OAUTH2_PROXY_SILENCE_PING_LOGGING=true
 
 "$BIN_DIR/bridge" & bridge=$!
-"$BIN_DIR/glance" --config "$CONFIG_DIR/glance.yml" & glance=$!
+"$BIN_DIR/glance" --config "$GLANCE_CONFIG" & glance=$!
 "$BIN_DIR/gatus" & gatus=$!
 "$BIN_DIR/oauth2-proxy" & proxy=$!
 

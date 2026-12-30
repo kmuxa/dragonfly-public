@@ -21,10 +21,12 @@ import (
 // account in one place. The file browser (OpenList, served under /files) is
 // reachable only from here, on an internal Docker network; the gateway signs
 // each request in as its admin, after the Google login and the Glance password.
-// files-sync writes the status shown on the Dev tab to FILES_STATUS_FILE.
+// files-sync writes the status shown on the Dev tab to FILES_STATUS_FILE; the
+// Files page and its controls are in files_control.go.
 
 const (
 	filesTokenTTL   = 12 * time.Hour // OpenList's tokens last 48h
+	filesLoginPause = 30 * time.Second
 	filesPhoneStale = 7 * 24 * time.Hour
 )
 
@@ -33,11 +35,14 @@ type filesProxy struct {
 	password string
 	origin   string // PUBLIC_URL's scheme://host: the only Origin that may change anything
 	client   *http.Client
+	control  *filesControl // files-sync's API, for the Files page; nil until install.sh sets its token
 	proxy    *httputil.ReverseProxy
 
-	mu    sync.Mutex
-	token string
-	until time.Time
+	mu     sync.Mutex
+	token  string
+	until  time.Time
+	failed error // the last sign-in's error, kept until retry: OpenList locks out repeated failures
+	retry  time.Time
 }
 
 func newFilesProxy(upstream *url.URL, password, origin string) *filesProxy {
@@ -50,13 +55,15 @@ func newFilesProxy(upstream *url.URL, password, origin string) *filesProxy {
 	p.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, _ error) {
 		http.Error(w, "The file browser is unavailable: ./install.sh --status on the server says why", http.StatusBadGateway)
 	}
-	return &filesProxy{
+	f := &filesProxy{
 		upstream: upstream,
 		password: password,
 		origin:   origin,
 		client:   &http.Client{Timeout: 10 * time.Second},
 		proxy:    p,
 	}
+	p.ModifyResponse = f.noteFileEvent
+	return f
 }
 
 // adminToken signs in to OpenList with the password install.sh made, and
@@ -70,6 +77,22 @@ func (f *filesProxy) adminToken(ctx context.Context) (string, error) {
 	if f.password == "" {
 		return "", errors.New("FILES_ADMIN_PASSWORD is not set")
 	}
+	if f.failed != nil && time.Now().Before(f.retry) {
+		return "", f.failed
+	}
+	token, err := f.signIn(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			f.failed, f.retry = err, time.Now().Add(filesLoginPause)
+		}
+		return "", err
+	}
+	f.failed = nil
+	f.token, f.until = token, time.Now().Add(filesTokenTTL)
+	return token, nil
+}
+
+func (f *filesProxy) signIn(ctx context.Context) (string, error) {
 	body, _ := json.Marshal(map[string]string{"username": "admin", "password": f.password})
 	login := f.upstream.JoinPath("/files/api/auth/login")
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, login.String(), bytes.NewReader(body))
@@ -95,8 +118,7 @@ func (f *filesProxy) adminToken(ctx context.Context) (string, error) {
 	if reply.Code != http.StatusOK || reply.Data.Token == "" {
 		return "", fmt.Errorf("login refused: %s", reply.Message)
 	}
-	f.token, f.until = reply.Data.Token, time.Now().Add(filesTokenTTL)
-	return f.token, nil
+	return reply.Data.Token, nil
 }
 
 // serve is /files/ after the Google login and Glance session checks.
@@ -105,12 +127,16 @@ func (f *filesProxy) serve(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
 	default:
 		// Every change comes from the browser's own pages, which send their Origin.
-		if origin := strings.ToLower(r.Header.Get("Origin")); f.origin == "" || origin != f.origin {
+		if !fromDashboard(r, f.origin) {
 			http.Error(w, "Refused: this request did not come from the dashboard", http.StatusForbidden)
 			return
 		}
 	}
-	r = r.Clone(r.Context())
+	event := readFileEvent(r)
+	r = r.Clone(context.WithValue(r.Context(), fileEventKey{}, event))
+	if event != nil {
+		r.Header.Del("Accept-Encoding") // the answer is read here
+	}
 	// The page sends an empty Authorization until someone signs in by hand.
 	if strings.TrimSpace(r.Header.Get("Authorization")) == "" {
 		if token, err := f.adminToken(r.Context()); err == nil {
@@ -132,7 +158,9 @@ func filesFromEnv() *filesProxy {
 		return nil
 	}
 	log.Printf("dashboard gateway: Files (the file browser) at /files/ from %s", u.Host)
-	return newFilesProxy(u, os.Getenv("FILES_ADMIN_PASSWORD"), originOf(os.Getenv("PUBLIC_URL")))
+	f := newFilesProxy(u, os.Getenv("FILES_ADMIN_PASSWORD"), originOf(os.Getenv("PUBLIC_URL")))
+	f.control = filesControlFromEnv()
+	return f
 }
 
 func filesEnabled() bool { return strings.TrimSpace(os.Getenv("FILES_UPSTREAM")) != "" }
@@ -171,6 +199,7 @@ type filesStatus struct {
 		Copied  int    `json:"copied"`
 		Deleted int    `json:"deleted"`
 		Seconds int    `json:"seconds"`
+		Halted  string `json:"halted"` // you paused or stopped it
 	} `json:"mirror"`
 	// Every account as last checked (every six hours, and before each mirror run).
 	Accounts *struct {
@@ -217,7 +246,7 @@ type filesAccount struct {
 	CheckedAt  string  `json:"checkedAt"`
 }
 
-// filesView is the Dev tab's Files panel: plain values the template shows.
+// filesView is the Dev tab's line about Files: plain values the template shows.
 type filesView struct {
 	URL       string         `json:"url"`
 	State     string         `json:"state"` // ok, warn, bad or waiting
@@ -328,7 +357,9 @@ func buildFilesView(s *filesStatus, now time.Time) *filesView {
 		if s.Config != nil {
 			hour = s.Config.MirrorHour
 		}
-		v.Lines = append(v.Lines, filesLine{Label: "Mirror", State: "waiting", Text: fmt.Sprintf("Not run yet · nightly at %02d:00", hour)})
+		v.Lines = append(v.Lines, filesLine{Label: "Mirror", State: "waiting", Text: fmt.Sprintf("Not synced yet · nightly at %02d:00", hour)})
+	case !m.OK && m.Halted != "":
+		v.Lines = append(v.Lines, filesLine{Label: "Mirror", State: "waiting", Text: "The last sync was " + m.Message, At: m.LastRun})
 	case !m.OK:
 		v.Lines = append(v.Lines, filesLine{Label: "Mirror", State: "bad", Text: "Failed: " + m.Message, At: m.LastRun})
 		worst("bad", "The mirror failed: "+m.Message)
@@ -387,7 +418,9 @@ func buildFilesView(s *filesStatus, now time.Time) *filesView {
 		}
 		if h := s.Health; h != nil && h.Missing != nil && h.Differ != nil {
 			text += fmt.Sprintf(" · monthly check of the mirror: %d missing, %d different", *h.Missing, *h.Differ)
-			if *h.Missing+*h.Differ > 0 && state == "ok" {
+			// A sync since then has dealt with it.
+			since := s.Mirror != nil && s.Mirror.OK && s.Mirror.LastRun > h.LastRun
+			if *h.Missing+*h.Differ > 0 && state == "ok" && !since {
 				state = "warn"
 				worst("warn", "The mirror differs from the library")
 			}
