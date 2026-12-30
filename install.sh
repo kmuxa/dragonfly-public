@@ -636,17 +636,45 @@ files_mega_code() { # remote: sign in with a code that is still valid; rclone th
   done
 }
 
-files_browser_signin() { # remote type
-  local name=$1 kind=$2 other
+# The tunnel that brings rclone's sign-in page to the user's own browser. An SSH
+# session knows the address and port they reached this server at.
+files_tunnel() {
+  local host port
+  read -r _ _ host port <<<"${SSH_CONNECTION:-}" || true
+  [[ -n $port && $port != 22 ]] && port=" -p $port" || port=""
+  echo "ssh -L 53682:localhost:53682$port $(id -un)@${host:-$(hostname)}"
+}
+
+files_browser_help() {
   cat <<MSG
-  $name signs in through a browser. rclone asks "Use web browser to automatically authenticate?". Either:
-    y  On the computer with your browser, open a second terminal and leave this running:
-         ssh -L 53682:localhost:53682 $(id -un)@$(hostname)
-       (over Tailscale, use this server's Tailscale name). Then answer y here and open the
-       http://127.0.0.1:53682/auth?... link rclone prints in that browser. Nothing to copy back.
+  rclone asks "Use web browser to automatically authenticate?". Answer one of:
+    y  (easiest) First, on the computer with your browser, open a second terminal, run this
+       and leave it open:
+         $(files_tunnel)
+       (the same address you normally use to reach this server; not needed if the browser is on
+       this server). Then answer y here, and open the http://127.0.0.1:53682/auth?... link rclone
+       prints in that browser. It says "Got code" here when it worked. Nothing to copy back.
     n  If rclone is installed on that computer: answer n, run the "rclone authorize" command it
        prints there, sign in, and paste the whole result (the text between the arrows) back here.
+       Without that paste nothing is saved. Answered n by mistake? Ctrl+C, then ./install.sh --files.
 MSG
+}
+
+# What an account still needs before it can work, from what is saved (nothing is contacted).
+files_unfinished() { # remote: prints "code", "browser" or nothing
+  local name=$1 kind
+  kind=$(files_option "$name" type)
+  if [[ $kind == mega && -n $(files_option "$name" 2fa) && -z $(files_option "$name" session_id) ]]; then
+    echo code
+  elif [[ $kind =~ ^(drive|pcloud|onedrive|dropbox|box)$ && -z $(files_option "$name" token)$(files_option "$name" service_account_file)$(files_option "$name" access_token) ]]; then
+    echo browser
+  fi
+}
+
+files_browser_signin() { # remote type
+  local name=$1 kind=$2 other
+  echo "  $name signs in through a browser."
+  files_browser_help
   [[ $kind != drive ]] || echo '  At "Configure this as a Shared Drive (Team Drive)?" answer n: that is for Google Workspace teams.'
   rclone_run config reconnect "$name:" || return 1
   if files_try "$name"; then return 0; fi
@@ -665,17 +693,18 @@ MSG
 # Sign in to one account now, asking for what it lacks, so problems show here
 # and not hours later.
 files_connect() { # remote
-  local name=$1 kind done=0 until
+  local name=$1 kind done=0 until needs
   kind=$(files_option "$name" type)
+  needs=$(files_unfinished "$name")
   FILES_SAID=""
   until=$(cat "$(files_dir)/.wait-$name" 2>/dev/null) || until=0
   if [[ $until =~ ^[0-9]+$ ]] && (($(date +%s) < until)); then
     warn "$name: left alone until $(date -d "@$until" '+%a %H:%M'), because the provider said there were too many sign-ins"
     return 1
   fi
-  if [[ $kind == mega && -n $(files_option "$name" 2fa) && -z $(files_option "$name" session_id) ]]; then
+  if [[ $needs == code ]]; then
     files_mega_code "$name" && done=1 # the saved code has expired: don't even try it
-  elif [[ $kind =~ ^(drive|pcloud|onedrive|dropbox|box)$ && -z $(files_option "$name" token)$(files_option "$name" service_account_file)$(files_option "$name" access_token) ]]; then
+  elif [[ $needs == browser ]]; then
     files_browser_signin "$name" "$kind" && done=1
   elif files_try "$name"; then
     done=1
@@ -850,7 +879,7 @@ files_pause() {
 }
 
 configure_files_accounts() {
-  local dir remotes answer
+  local dir remotes answer name unfinished=""
   dir=$(files_dir)
   remotes=$(files_remotes)
   [[ -t 0 ]] || { [[ -n $remotes ]] || warn "no cloud accounts yet: run ./install.sh --files from a terminal"; return 0; }
@@ -858,6 +887,10 @@ configure_files_accounts() {
     answer=y
   else
     ok "cloud accounts in rclone: $(tr '\n' ' ' <<<"$remotes")"
+    while IFS= read -r name; do
+      [[ -z $(files_unfinished "$name") ]] || unfinished+=" $name"
+    done <<<"$remotes"
+    [[ -z $unfinished ]] || warn "not signed in yet:$unfinished. No need to edit them: answer n here, and you're asked for what they lack"
     answer=$(ask "Add or change cloud accounts now? y/n" n)
   fi
   files_pause
@@ -871,10 +904,12 @@ configure_files_accounts() {
     Filen         email, password and an API key (the Filen CLI's export-api-key command).
     Google Drive  your own client_id and client_secret (Google is retiring rclone's shared one),
                   scope 1 (full access), Shared Drive: n.
-    pCloud        client_id and client_secret: Enter.
-  At "Use web browser to automatically authenticate?" for Drive and pCloud, y needs an SSH tunnel to this
-  server and n needs rclone on another computer. docs/files.md ("Signing in through a browser") has both.
+    pCloud        client_id and client_secret: Enter (leaving them blank is right).
+  To correct an account, e = edit: the same questions, Enter keeps what is there.
+  Google Drive and pCloud sign in through your browser:
 MSG
+    files_browser_help
+    echo "  More help: docs/files.md, \"Signing in through a browser\"."
     rclone_run config || warn "rclone config ended with an error"
     remotes=$(files_remotes)
   fi
@@ -1081,6 +1116,8 @@ publish() {
     ok "shared at $(url)"
   else
     warn "couldn't share it over Tailscale; it still works at http://localhost:$PORT on the server"
+    echo "    If you shared it before, that still works. Otherwise run this in a terminal on the server:"
+    echo "      sudo tailscale serve --bg --https=$PORT http://127.0.0.1:$PORT"
   fi
 }
 
