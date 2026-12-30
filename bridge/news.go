@@ -14,6 +14,8 @@ import (
 
 const newsCacheTTL = 3 * time.Hour
 
+var newsClient = &http.Client{Timeout: 3 * time.Second, Transport: newGuard(nil, false)}
+
 type newsItem struct {
 	Title       string     `json:"title"`
 	URL         string     `json:"url"`
@@ -151,7 +153,7 @@ func fetchNews(raw, source string) ([]newsItem, error) {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "Dragonfly/1.0 RSS reader")
-	resp, err := monitoringClient.Do(req)
+	resp, err := newsClient.Do(req)
 	if err != nil {
 		return nil, err
 	}

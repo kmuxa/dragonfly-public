@@ -5,7 +5,11 @@
 #   dragonfly-backup setup     install what it needs, the hourly Wi-Fi job and the share handlers
 #   dragonfly-backup run       back up now (the job runs this)
 #   dragonfly-backup status    what's been backed up and what's waiting to be removed
+#   dragonfly-backup resume    carry on after a pause, once you've dealt with its reason
 #   dragonfly-backup unschedule   stop the hourly job
+#
+# When a provider refuses something, it pauses and shows a notification: pressing
+# on could get your accounts locked.
 #
 # A file is removed from the phone only when all of these hold:
 #   1. it was uploaded and rclone found it in the library, same size;
@@ -31,7 +35,32 @@ KEEP_DIR="/sdcard/Keep"
 KEEP_DAYS=30
 DELETE=1
 CHARGING_ONLY=0
+KEEP_FREE_MB=200 # left free in the library
 [[ -f $CONF_DIR/config ]] && . "$CONF_DIR/config"
+
+# Gentle with the providers: no second try after an error, few requests at once,
+# and three seconds between runs, since each one signs in.
+export RCLONE_RETRIES=1 RCLONE_LOW_LEVEL_RETRIES=2 RCLONE_TPSLIMIT=3
+PAUSED="$DATA_DIR/paused"
+rclone() {
+  local code=0
+  sleep 3
+  command rclone "$@" 2>"$DATA_DIR/last-error" || code=$?
+  cat "$DATA_DIR/last-error" >&2
+  # Anything but "not found" and a network without an answer is a refusal.
+  if ((code != 0 && code != 3 && code != 4)) && [[ $1 != check ]] && grep -qE 'ERROR|CRITICAL|Failed' "$DATA_DIR/last-error" &&
+    ! grep -qiE 'dial tcp|timeout|no such host|connection (refused|reset)|unreachable|no route|unexpected EOF|not found' "$DATA_DIR/last-error"; then
+    grep -E 'ERROR|CRITICAL|Failed' "$DATA_DIR/last-error" | tail -n 1 | cut -c 1-300 >"$PAUSED"
+  fi
+  return "$code"
+}
+paused() { # says so once a run
+  [[ -s $PAUSED ]] || return 1
+  say "paused, nothing is contacted: $(<"$PAUSED")"
+  say "next: check the accounts on the server (./install.sh --status), copy a new rclone.conf if one changed, then: dragonfly-backup resume"
+  termux-notification --id dragonfly-backup --title "Dragonfly backup is paused" \
+    --content "$(<"$PAUSED"). Open Termux and run: dragonfly-backup status" >/dev/null 2>&1 || true
+}
 
 say() { printf '%s %s\n' "$(date '+%F %T')" "$*" | tee -a "$LOG" >&2; }
 
@@ -117,17 +146,33 @@ run() {
   mkdir -p "$DATA_DIR"
   exec 9>"$DATA_DIR/.lock"
   flock -n 9 || { say "another backup is running"; return 0; }
-  command -v rclone >/dev/null || { say "rclone is missing: dragonfly-backup setup"; return 1; }
+  paused && return 1
+  type -P rclone >/dev/null || { say "rclone is missing: dragonfly-backup setup"; return 1; }
   local tmp
   tmp=$(mktemp -d) || return 1
   trap 'rm -rf "$tmp"' RETURN
   load_ledger
+  local started
+  started=$(date +%s)
   local -A batch_src=() batch_dest=()
-  local n=0 uploaded=0 failed=0 deleted=0 waiting=0 err="" key dest name size mtime rel src
+  local n=0 uploaded=0 failed=0 deleted=0 waiting=0 nofit=0 room=-1 err="" key dest name size mtime rel src
+  # 0. Nothing new and in touch today: don't sign in at all.
+  if [[ ${1:-} == --scheduled && -z $(find $CAMERA_DIRS "$KEEP_DIR" -type f ! -name '.*' -newer "$DATA_DIR/in-touch" -print -quit 2>/dev/null) &&
+    -n $(find "$DATA_DIR/in-touch" -mmin -720 2>/dev/null) ]]; then
+    return 0
+  fi
+  # How much the library can take (-1: the accounts don't say).
+  room=$(rclone about "$REMOTE" --json 2>>"$LOG" | jq -r '.free // -1' 2>/dev/null) || room=-1
+  [[ $room =~ ^[0-9]+$ ]] || room=-1
+  if ((room >= 0)); then room=$((room - KEEP_FREE_MB * 1048576)); ((room > 0)) || room=0; fi
   # 1. What's new: the camera's files and everything in Keep, not seen before.
   add() { # src_dir rel dest abs
     size=$(stat -c %s -- "$4") mtime=$(stat -c %Y -- "$4")
     [[ -n ${SEEN["$4|$size|$mtime"]:-} ]] && return 0
+    if ((room >= 0)); then
+      ((size <= room)) || { nofit=$((nofit + 1)); return 0; }
+      room=$((room - size))
+    fi
     key="$1|$3"
     if [[ -z ${batch_src[$key]:-} ]]; then
       n=$((n + 1)); batch_src[$key]=$1; batch_dest[$key]=$3
@@ -157,6 +202,7 @@ run() {
   local id now
   for keyfile in "$tmp"/*.key; do
     [[ -e $keyfile ]] || break
+    [[ ! -s $PAUSED ]] || { err="paused: $(<"$PAUSED")"; break; }
     id=${keyfile##*/}; id=${id%.key}; key=$(<"$keyfile")
     src=${batch_src[$key]} dest=${batch_dest[$key]}
     if ! rclone copy "$src" "$REMOTE$dest" --files-from "$tmp/$id.list" --no-traverse --transfers 2 2>>"$LOG"; then
@@ -180,6 +226,11 @@ run() {
   elif ((uploaded)); then
     say "uploaded and verified $uploaded file(s)"
   fi
+  if ((nofit)); then
+    err="the library has no room for $nofit file(s): add an account to group A or free some space"
+    say "$err"
+  fi
+  if paused; then return 1; fi
   # 3. Free the phone: only what a finished mirror run has a second copy of.
   local mirror_at
   mirror_at=$(rclone cat "${REMOTE}.status/server.json" 2>/dev/null | jq -r '.mirrorAt // 0' 2>/dev/null) || mirror_at=0
@@ -218,7 +269,7 @@ run() {
     '{updatedAt: $at, device: $device, uploaded: $uploaded, failed: $failed, deleted: $deleted,
       waitingToDelete: $waiting, keepDays: $keepDays, freeBytes: $free, deleteOn: ($deleteOn == 1),
       error: $error, version: $version}' |
-    rclone rcat "${REMOTE}.status/phone.json" 2>>"$LOG" || say "couldn't write the status file"
+    rclone rcat "${REMOTE}.status/phone.json" 2>>"$LOG" && ((failed == 0 && nofit == 0)) && touch -d "@$started" "$DATA_DIR/in-touch"
   # Keep the log short.
   [[ $(wc -l <"$LOG") -lt 2000 ]] || { tail -n 1000 "$LOG" >"$LOG.tmp" && mv "$LOG.tmp" "$LOG"; }
   [[ -z $err ]]
@@ -228,13 +279,15 @@ status() {
   load_ledger
   echo "Backed up and still on the phone: ${#SEEN[@]} file(s) (removed after $KEEP_DAYS days, once mirrored)"
   echo "Remote: $REMOTE   camera: $CAMERA_DIRS   keep: $KEEP_DIR   remove: $( ((DELETE)) && echo on || echo off)"
+  [[ ! -s $PAUSED ]] || echo "PAUSED: $(<"$PAUSED") (dragonfly-backup resume carries on)"
   echo "Last log lines:"; tail -n 5 "$LOG" 2>/dev/null | sed 's/^/  /'
 }
 
 case ${1:-run} in
   setup) setup ;;
-  run) run ;;
+  run) run "${2:-}" ;;
   status) status ;;
+  resume) rm -f "$PAUSED"; run ;;
   unschedule) unschedule ;;
-  *) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

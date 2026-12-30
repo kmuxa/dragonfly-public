@@ -167,10 +167,16 @@ type filesStatus struct {
 		LastOK  string `json:"lastOk"`
 		OK      bool   `json:"ok"`
 		Message string `json:"message"`
+		Note    string `json:"note"`
 		Copied  int    `json:"copied"`
 		Deleted int    `json:"deleted"`
 		Seconds int    `json:"seconds"`
 	} `json:"mirror"`
+	// Every account as last checked (every six hours, and before each mirror run).
+	Accounts *struct {
+		CheckedAt string         `json:"checkedAt"`
+		List      []filesAccount `json:"list"`
+	} `json:"accounts"`
 	Health *struct {
 		LastRun     string         `json:"lastRun"`
 		OK          bool           `json:"ok"`
@@ -201,7 +207,8 @@ type filesAccount struct {
 	Name       string  `json:"name"`
 	Group      string  `json:"group"`
 	Type       string  `json:"type"`
-	OK         bool    `json:"ok"`
+	State      string  `json:"state"` // ok, full, nospace, signin or down
+	OK         bool    `json:"ok"`    // in the monthly check's list, which has no state
 	Error      string  `json:"error"`
 	QuotaError string  `json:"quotaError"`
 	Total      float64 `json:"total"`
@@ -327,23 +334,27 @@ func buildFilesView(s *filesStatus, now time.Time) *filesView {
 		worst("bad", "The mirror failed: "+m.Message)
 	default:
 		v.Lines = append(v.Lines, filesLine{Label: "Mirror", State: "ok", Text: fmt.Sprintf("Group A copied to group B · %d copied, %d to its trash · %s", m.Copied, m.Deleted, (time.Duration(m.Seconds) * time.Second).String()), At: m.LastRun})
+		if m.Note != "" {
+			last := &v.Lines[len(v.Lines)-1]
+			last.State, last.Text = "warn", last.Text+" · "+m.Note
+		}
 	}
 
 	// Accounts and space
-	if h := s.Health; h != nil {
-		state, text := "ok", "Every account signed in, wrote and read back a file"
-		if !h.OK {
-			state, text = "warn", "Some accounts need attention (below)"
-			worst("warn", "An account check failed")
+	var accounts []filesAccount
+	checked := ""
+	if s.Accounts != nil {
+		accounts, checked = s.Accounts.List, s.Accounts.CheckedAt
+		for i := range accounts {
+			accounts[i].OK = accounts[i].State == "ok" || accounts[i].State == "full"
 		}
-		if h.Missing != nil && h.Differ != nil {
-			text += fmt.Sprintf(" · mirror: %d missing, %d different", *h.Missing, *h.Differ)
-		} else if h.MirrorError != "" {
-			text += " · mirror check failed: " + h.MirrorError
-		}
-		v.Lines = append(v.Lines, filesLine{Label: "Accounts", State: state, Text: text + " · monthly", At: h.LastRun})
+	} else if s.Health != nil {
+		accounts, checked = s.Health.Accounts, s.Health.LastRun
+	}
+	if len(accounts) > 0 {
 		sums := map[string]*[2]float64{}
-		for _, a := range h.Accounts {
+		attention := []string{}
+		for _, a := range accounts {
 			av := filesAccView{Name: a.Name, Group: filesGroupLabel(a.Group), OK: a.OK}
 			if a.Total > 0 {
 				av.Text = fmt.Sprintf("%s of %s", formatBytes(int64(a.Used)), formatBytes(int64(a.Total)))
@@ -353,14 +364,37 @@ func buildFilesView(s *filesStatus, now time.Time) *filesView {
 				}
 				sums[a.Group][0] += a.Used
 				sums[a.Group][1] += a.Total
-			} else if a.QuotaError != "" {
+			} else if a.OK || a.QuotaError != "" {
 				av.Text = "space unknown"
 			}
+			if a.State == "full" {
+				av.Text += " · full: new files go to the group's other accounts"
+			}
 			if !a.OK {
+				attention = append(attention, a.Name)
 				av.Text = strings.TrimPrefix(av.Text+" · ", " · ") + a.Error
 			}
 			v.Accounts = append(v.Accounts, av)
 		}
+		state, text := "ok", fmt.Sprintf("All %d connected", len(accounts))
+		if len(attention) > 0 {
+			state = "warn"
+			text = fmt.Sprintf("%d of %d connected · the reasons are under Accounts below: %s", len(accounts)-len(attention), len(accounts), strings.Join(attention, ", "))
+			if len(attention) == len(accounts) {
+				state = "bad"
+			}
+			worst(state, fmt.Sprintf("%d of %d accounts need attention: %s", len(attention), len(accounts), strings.Join(attention, ", ")))
+		}
+		if h := s.Health; h != nil && h.Missing != nil && h.Differ != nil {
+			text += fmt.Sprintf(" · monthly check of the mirror: %d missing, %d different", *h.Missing, *h.Differ)
+			if *h.Missing+*h.Differ > 0 && state == "ok" {
+				state = "warn"
+				worst("warn", "The mirror differs from the library")
+			}
+		} else if h != nil && h.MirrorError != "" {
+			text += " · mirror check failed: " + h.MirrorError
+		}
+		v.Lines = append(v.Lines, filesLine{Label: "Accounts", State: state, Text: text, At: checked})
 		for _, g := range []string{"library", "mirror"} {
 			if sum := sums[g]; sum != nil && sum[1] > 0 {
 				v.Spaces = append(v.Spaces, filesSpace{Label: filesGroupLabel(g), Text: fmt.Sprintf("%s of %s used · %s free", formatBytes(int64(sum[0])), formatBytes(int64(sum[1])), formatBytes(int64(sum[1]-sum[0]))), Bar: percentOf(sum[0], sum[1])})

@@ -27,10 +27,11 @@ small disk is fine.
 3. [Set it up on the server](#set-it-up-on-the-server)
 4. [Set up the phone](#set-up-the-phone)
 5. [Using it](#using-it)
-6. [When files leave the phone](#when-files-leave-the-phone)
-7. [Settings](#settings)
-8. [Commands](#commands)
-9. [Troubleshooting](#troubleshooting)
+6. [How it uses your accounts](#how-it-uses-your-accounts)
+7. [When files leave the phone](#when-files-leave-the-phone)
+8. [Settings](#settings)
+9. [Commands](#commands)
+10. [Troubleshooting](#troubleshooting)
 
 ## How it fits together
 
@@ -79,10 +80,13 @@ provider's current terms):
 | Mega | about 20 GB | yes (`mega`) | Your existing files stay where they are. Backups go in a `Dragonfly` folder, and the rest of the account shows in the file manager. Free accounts have a transfer quota. |
 | Koofr | about 10 GB | yes (`koofr`) | Sign in with an app password from Koofr's settings, not your normal password. |
 | pCloud | about 10 GB | yes (`pcloud`) | Signs in through the browser (see below). |
-| Filen | about 10 GB | yes (`filen`) | Open source and end-to-end encrypted. |
+| Filen | about 10 GB, or none | yes (`filen`) | Open source and end-to-end encrypted. Needs an API key too. Since early 2026 a new account gets the free 10 GB only if Filen's sign-up page says it's *Eligible*: sign-ups through a VPN, proxy, Tor or hosting network [get none](https://filen.io/hub/free-10-gb-at-signup-eligibility-check-before-creating-an-account/). |
 | Google Drive | 15 GB, shared with Gmail and Photos | yes (`drive`) | Signs in through the browser (see below). |
 | Icedrive | 10 GB | **no** | rclone has no Icedrive driver, and WebDAV is for paid plans only, so a free Icedrive can't be part of this. Use it by hand, or not at all. |
 | Degoo | 100 GB | **no** | No API for rclone. To move your files off it, add Degoo as a storage in the file manager (OpenList has a Degoo driver), copy what you want into `Library/Keep/`, then close the account. |
+
+**One free account per provider.** Most allow one per person. Several can get them all suspended
+(see [How it uses your accounts](#how-it-uses-your-accounts)).
 
 **Splitting the groups:** give each group about the same free space, since the mirror has to hold
 everything in the library. With the accounts above, a fair split is group A = Mega + Koofr
@@ -105,23 +109,61 @@ When it asks *Set up Dragonfly Files now?*, answer **y**. Or answer n and run th
 
 **2. Add your accounts.** The installer opens `rclone config`. For each account: `n` (new remote),
 a short name (`mega`, `koofr`, `gdrive`, `pcloud`, `filen`), the provider's number from the list,
-then the questions it asks. Leave the rest at their defaults. `q` quits when every account is in.
+then its questions. **Press Enter for every question not listed here**, including *Edit advanced
+config?* (No) and *Keep this remote?* (Yes). `q` quits when every account is in.
 
-- **Mega, Filen:** email and password. If Mega uses two-factor sign-in, see
-  [rclone's Mega page](https://rclone.org/mega/).
-- **Koofr:** your email and an *app password* (Koofr web → Preferences → Password → app passwords).
-- **Google Drive, pCloud:** sign in through a browser. The server has none, so answer **n** to
-  *Use web browser to automatically authenticate?*. rclone then shows a command like
-  `rclone authorize "drive" "…"`. Run it on a computer with a browser and
-  [rclone installed](https://rclone.org/install/) (`brew install rclone` on a Mac), sign in, and
-  paste the token it prints back into the server. For Drive, pick scope `1` (full access).
+| Provider | What to answer |
+|---|---|
+| Mega | `user`: your email. `pass`: `y`, then your password. `2fa`: Enter, or **any 6 digits if you use two-factor sign-in** (see below). Sign in to Mega in a browser once first if the account is new. |
+| Koofr | your email and an *app password* (Koofr web → Preferences → Password → App passwords), not your normal one |
+| Filen | email, password, and an API key: run `export-api-key` in the [Filen CLI](https://github.com/FilenCloudDienste/filen-cli) |
+| Google Drive | `client_id` and `client_secret`: [your own](https://rclone.org/drive/#making-your-own-client-id) (Google is retiring rclone's shared one during 2026). `scope`: **`1`, full access**. `service_account_file`: Enter. Then the browser sign-in. *Configure this as a Shared Drive (Team Drive)?* **`n`** |
+| pCloud | `client_id` and `client_secret`: Enter. Then the browser sign-in |
+
+**Why scope 1 for Google Drive?** The mirror has to write, and the file manager shows the files you
+already have. Scope 3 (`drive.file`) can write too, but sees only files rclone made, so the file
+manager wouldn't show the rest. Scopes 2 and 5 can't write, and 4 hides the files from you. A Shared
+Drive is a team's drive in Google Workspace, which a personal account doesn't have.
+
+**When you quit rclone, the installer signs in to every account straight away** and shows its free
+space, or what's wrong with it:
+
+- **Mega with two-factor sign-in** asks for a 6-digit code (two tries at most). A code lasts about 30 seconds and works
+  once, so wait for a new one to appear and type it at once. rclone then keeps the session, so you
+  aren't asked again. That is also why a code typed inside `rclone config` doesn't work: it has
+  expired by the time it's used.
+- **Google Drive and pCloud** without a finished sign-in start the browser sign-in below.
+
+An account you skip, or that can't sign in, doesn't hold up the others. Run `./install.sh --files`
+again when you're ready for it.
+
+### Signing in through a browser
+
+Google Drive and pCloud ask *Use web browser to automatically authenticate rclone with remote?*. A
+server usually has no browser, so use the one on your computer, in either of these ways:
+
+- **`y`, through an SSH tunnel** (nothing to install or paste). On your computer, in a second
+  terminal, run this and leave it open. Over Tailscale, use the server's Tailscale name:
+  ```bash
+  ssh -L 53682:localhost:53682 YOU@SERVER
+  ```
+  Then answer `y` on the server and open the `http://127.0.0.1:53682/auth?state=…` link it prints
+  in your computer's browser. Sign in, and rclone on the server says *Got code*.
+- **`n`, with rclone on your computer** ([install it](https://rclone.org/install/), the same version
+  if you can). The server prints a command such as `rclone authorize "pcloud"`. Run it on your
+  computer and sign in. It prints a long token between `--->` and `<---End paste`: copy all of it,
+  and paste it at `config_token>` on the server. **Signing in isn't enough: without this paste,
+  no token is saved** and the account says *empty token found*.
+
+pCloud keeps each account in the US or the EU. With the tunnel, rclone notices which by itself; with
+a pasted token, the installer tries both.
 
 **3. Choose the groups.** The installer lists your accounts and asks for group A (the library),
 group B (the mirror), and any accounts to show in the file manager only. It saves your answers
 in `~/.config/dragonfly/files/files.json`.
 
-**4. It starts.** files-sync checks every account, copies the library to the mirror (empty the
-first time), sets up the file manager and builds its search index. Watch it work:
+**4. It starts.** files-sync checks every account and its free space, copies the library to the
+mirror (empty the first time), sets up the file manager and builds its search index. Watch it work:
 
 ```bash
 docker compose --project-directory ~/apps/dragonfly/deploy/server logs -f files-sync
@@ -172,8 +214,8 @@ delayed.
 
 - `Library` is your backup: the camera and Keep, merged across group A.
 - Each account's folder shows the whole account, including your existing Mega files.
-- Search (top right) finds files by name everywhere. The index is rebuilt after each nightly
-  mirror, and each photo is found once, under `Library`.
+- Search (top right) finds files by name everywhere. The index is rebuilt after a nightly
+  mirror that copied something, and each photo is found once, under `Library`.
 - Click a photo for a gallery, a video to stream it, a PDF to read it. You can upload, rename and
   delete as in any file manager.
 - To show another account, such as Degoo while you move off it, add it under the file manager's
@@ -184,7 +226,7 @@ delayed.
 
 - **Telegram:** forward or send anything to your Dragonfly bot: photos, videos, files, voice
   notes, links, text. It replies with where the item went. Telegram lets bots download files up
-  to 20 MB; use the phone for bigger ones. `/status` asks the bot how the backups are doing.
+  to 20 MB; use the phone for bigger ones. `/status` asks the bot how the backups are doing, and `/resume` carries on after a pause.
 - **Phone share sheet:** share a file to **Termux** and choose *Edit*. It's copied to
   `/sdcard/Keep`. Share a link or text to Termux and it's saved as a note. The next backup uploads
   it, and the server files it within the hour.
@@ -195,6 +237,41 @@ Termux (*Edit*) or to the Telegram bot. The server turns it into
 `Keep/WhatsApp/<chat>/<date>/index.html`: the conversation with photos, videos and voice notes in
 place. Open it from the file manager. The original export is kept next to it. Only the chats you
 export are saved, never all of WhatsApp.
+
+## How it uses your accounts
+
+**It never does anything that could get an account locked or suspended.** Providers lock accounts that
+keep signing in or asking after being told no, so:
+
+- **A refusal stops it at once.** If a provider refuses a sign-in, says there are too many requests, or
+  answers something unexpected, that account (or task) is paused and never tried again on its own.
+  Dragonfly's Telegram bot tells you once what happened and what to do. The others carry on.
+- **You decide when it goes on:** run `./install.sh --files` to sign in again, or send `/resume` (or
+  `/resume mega`) to the bot after dealing with the reason. After "too many sign-ins", an account is
+  left alone for a day even if you ask.
+- **No answer at all** (network trouble, not a refusal) gets three more tries, 30 minutes, 2 hours and
+  6 hours apart, then it's paused too.
+- **Few sign-ins, few requests.** One signed-in connection serves the file manager, Keep and the phone's
+  status. Free space is read once a day, before the mirror. Requests are limited to three a second,
+  sign-ins are three seconds apart, and if there are ever more than expected, everything stops and
+  you're told. The phone pauses in the same way, with a notification.
+- **One account per provider, unless you say otherwise.** Of several Mega, Koofr, pCloud or Filen
+  accounts, only the first in `files.json` is used. [Koofr's terms](https://koofr.eu/tos/) forbid
+  several free accounts to get around the limits, and [pCloud's](https://www.pcloud.com/terms_and_conditions.html)
+  treat a second one in your name as abuse; both can suspend you. If they belong to different people
+  or are paid for, say so when `./install.sh --files` asks (`severalAllowed` in `files.json`).
+  pCloud's terms also forbid automated use heavier than a person's in a browser. Read your providers'
+  terms: following them is up to you.
+
+Free space comes first, too:
+
+- **A full account gets no new files** (less than `keepFreeMB`, 200 MB, free). They go to the
+  others in its group, and the files it holds stay in use.
+- **If the mirror can't take everything**, it copies what fits and tells you how much is missing.
+  The phone doesn't upload what the library has no room for, either.
+- **While a library account is away**, its files can't be seen, so nothing is removed from the mirror
+  or the phone. If an account that holds part of the *mirror* is away, the mirror waits for it,
+  rather than copying its files twice. If an account is gone for good, take it out of `files.json`.
 
 ## When files leave the phone
 
@@ -230,6 +307,8 @@ instead.
 | `createPolicy` | `"mfs"` | Which group account gets a new file: most free space ([rclone union policies](https://rclone.org/union/#policy-descriptions)) |
 | `organizeMinutes` | `60` | How often `Keep/_Inbox` is sorted |
 | `maxConvertMB` | `500` | Bigger WhatsApp exports are left in the inbox rather than turned into a page |
+| `keepFreeMB` | `200` | Space left free in every account; one with less counts as full |
+| `severalAllowed` | `[]` | Providers whose terms let you use several accounts here, such as `["koofr"]` |
 
 `deploy/server/.env` (set by the installer): `FILES_ENABLED`, `FILES_CONFIG_DIR`, `FILES_TZ`,
 `FILES_CACHE_SIZE` (rclone's cache for file manager uploads, default `2G`), and the generated
@@ -238,39 +317,55 @@ instead.
 **Phone:** `~/.config/dragonfly-backup/config` in Termux: `CAMERA_DIRS` (default
 `/sdcard/DCIM/Camera`), `KEEP_DIR` (`/sdcard/Keep`), `KEEP_DAYS` (30), `DELETE` (`0` never removes
 anything), `CHARGING_ONLY` (`1` waits for the charger too; run `dragonfly-backup setup` after
-changing it).
+changing it), `KEEP_FREE_MB` (space left free in the library, 200).
 
 ## Commands
 
 On the server, from `~/apps/dragonfly`:
 
 ```bash
-./install.sh --files          # set up, add or change accounts and groups
+./install.sh --files          # set up, add or change accounts and groups, sign in again
 ./install.sh --files-phone    # make the phone's rclone.conf and script
 ./install.sh --files-off      # turn it off (accounts, groups and your files are kept)
 ./install.sh --status         # includes Files: running, and the groups
 
 F="docker compose --project-directory deploy/server exec files-sync python3 /app/dragonfly_files.py"
 $F mirror      # copy the library to the mirror now
-$F health      # check every account now (and send the Telegram summary)
+$F accounts    # show every account and its free space
+$F resume      # carry on after a pause, once you've dealt with its reason
+$F health      # the monthly check now (and send the Telegram summary)
 $F organize    # sort Keep/_Inbox now
 $F status      # what the Files panel shows, as JSON
 docker compose --project-directory deploy/server logs -f files-sync     # what it's doing
 ```
 
-On the phone, in Termux: `dragonfly-backup run` (back up now), `dragonfly-backup status`, and
-`dragonfly-backup unschedule` (stop the hourly job).
+On the phone, in Termux: `dragonfly-backup run` (back up now), `dragonfly-backup status`,
+`dragonfly-backup resume` (after a pause) and `dragonfly-backup unschedule` (stop the hourly job).
 
 ## Troubleshooting
 
 - **The Files panel says "Not set up".** Its message names the problem, such as a missing
   `files.json` or a remote that isn't in rclone.conf. Run `./install.sh --files`.
-- **An account fails its check.** Its line under *Accounts* says why. A Google Drive or pCloud
-  token that expired needs a new sign-in: `./install.sh --files`, answer y to *Add or change
-  cloud accounts*, choose `e` (edit) for that remote, and keep its settings until it asks to
-  sign in again.
-- **The mirror failed with "quota" or "storage full".** Group B is full: add an account to it in
-  `files.json`, or free space.
+- **An account isn't connected.** Its line under *Accounts* and `./install.sh --status` say why. Run
+  `./install.sh --files` and answer n to *Add or change cloud accounts*: it signs in to each one
+  again and asks only for what's missing.
+  - *Needs a fresh 2FA code*, *Mega refused the 2FA code*: have your authenticator app open.
+  - *Mega is refusing sign-ins*: there were too many. It's left alone for a day. Check meanwhile that you
+    can sign in on mega.nz, then run `./install.sh --files`.
+  - *Paused*: the message gives the provider's own words. Sign in on its website, look for an email from
+    it, then send `/resume` to the bot.
+  - *A second … account*: see [How it uses your accounts](#how-it-uses-your-accounts).
+  - *The browser sign-in wasn't finished*, *empty token found*: the token never reached the server.
+    See [Signing in through a browser](#signing-in-through-a-browser).
+  - *Google Drive's sign-in expires every 7 days*: your Google app is still in *Testing*. In the
+    Google Cloud console, open *Audience* and choose *Publish app*, then sign in once more.
+  - *The provider gives this account no storage* (Filen shows 0 B): the account was made through a
+    connection Filen doesn't give free space to, and Filen doesn't add it later. Use another account,
+    or buy storage, and take this one out of `files.json`.
+- **The file manager says "failed to list objs … connection refused".** No account is connected yet,
+  or files-sync isn't running. `./install.sh --status` says which.
+- **The mirror is out of room.** Group B can't hold everything in the library: add an account to it
+  (`./install.sh --files`), or free space.
 - **The phone hasn't backed up for days.** Check Termux's battery setting (*Unrestricted*), run
   `dragonfly-backup run` to see any error, and look at `~/.local/share/dragonfly-backup/log.txt`.
 - **Nothing is removed from the phone.** Removal waits for a mirror run after the upload, and for

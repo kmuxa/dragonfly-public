@@ -29,6 +29,7 @@ type snapshotCache[T any] struct {
 	next       time.Time
 	refreshing bool
 	complete   bool
+	fails      int
 }
 
 func (c *snapshotCache[T]) get(ttl time.Duration, load func() ([]T, string, string)) homeSnapshot[T] {
@@ -43,9 +44,12 @@ func (c *snapshotCache[T]) get(ttl time.Duration, load func() ([]T, string, stri
 			c.mu.Lock()
 			defer c.mu.Unlock()
 			c.refreshing = false
-			c.next = at.Add(5 * time.Minute)
+			// Slower each time it fails, up to six hours.
+			c.next = at.Add(min(5*time.Minute<<min(c.fails, 7), 6*time.Hour))
+			c.fails++
 			if state == "ready" {
 				c.complete = true
+				c.fails = 0
 				// Keep the refresh cadence independent of upstream latency.
 				c.next = started.Add(ttl)
 				c.snapshot = homeSnapshot[T]{Data: items, State: state, MeasuredAt: &at}
@@ -94,8 +98,8 @@ type gseQuote struct {
 
 var todoCache snapshotCache[todoTask]
 var gseCache snapshotCache[gseQuote]
-var todoClient = &http.Client{Timeout: 15 * time.Second}
-var gseClient = &http.Client{Timeout: 30 * time.Second}
+var todoClient = &http.Client{Timeout: 15 * time.Second, Transport: newGuard(nil, false)}
+var gseClient = &http.Client{Timeout: 30 * time.Second, Transport: newGuard(nil, false)}
 
 const todoURL = "https://api.todoist.com/api/v1/tasks"
 const gseURL = "https://dev.kwayisi.org/apis/gse/live"

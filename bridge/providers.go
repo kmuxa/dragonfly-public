@@ -23,12 +23,12 @@ const providerBodyLimit = 8 << 20
 // and body limit separate from private backend health and calendar requests.
 var providerClient = &http.Client{
 	Timeout: 12 * time.Second,
-	Transport: &http.Transport{
+	Transport: newGuard(&http.Transport{
 		Proxy:               http.ProxyFromEnvironment,
 		DialContext:         (&net.Dialer{Timeout: 4 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		TLSHandshakeTimeout: 4 * time.Second, ResponseHeaderTimeout: 8 * time.Second,
 		MaxConnsPerHost: 4, MaxIdleConnsPerHost: 4, MaxIdleConns: 8, IdleConnTimeout: 30 * time.Second,
-	},
+	}, false),
 }
 
 type providerResponse struct {
