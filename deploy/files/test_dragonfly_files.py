@@ -462,7 +462,7 @@ class EndToEndTest(Accounts):
             raise df.RcloneError("Failed to lsjson: 429 Too Many Requests")
         df.run_task("mirror", refused)
         self.assertIn("too many requests", df.read_state()["mirrorPaused"])
-        self.assertIn("/resume", self.sent[-1])
+        self.assertIn("/files_resume", self.sent[-1])
         df.resume()
         self.assertFalse(df.read_state()["mirrorPaused"])
 
@@ -506,7 +506,7 @@ class EndToEndTest(Accounts):
 
     def test_resume(self):
         self.simulate(1, "HTTP error 403")
-        self.assertIn("a1: tried once more", df.save_message(self.cfg, {"date": 1, "chat": {"id": 1}, "text": "/resume a1"}))
+        self.assertIn("a1: tried once more", df.save_message(self.cfg, {"date": 1, "chat": {"id": 1}, "text": "/files_resume a1"}))
         accounts, _ = df.refresh_accounts(self.cfg)
         self.assertEqual(accounts["a1"]["state"], "ok")
         # Mega's lock isn't tried early, even when asked.

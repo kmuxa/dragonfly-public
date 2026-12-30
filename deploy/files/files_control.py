@@ -96,7 +96,7 @@ def pause(text="", by="you", cfg=None):
         engine.ask("pause")
     df.server_file(now=False, hold=True, holdUntil=int(until or 0))
     end = f"until {datetime.fromtimestamp(until).strftime('%a %H:%M')}" if until else "until you resume"
-    df.activity("pause", f"Paused {end}", by=by)
+    df.activity("pause", f"Paused {end}", by=by, action="pause")
     df.wake()
     return f"Paused {end}." + (" The files in progress finish first." if was else "") + " Nothing is synced, sorted or taken from the phone meanwhile; the file manager keeps working"
 
@@ -113,7 +113,7 @@ def resume(by="you"):
         changes.update(interrupted=False, syncWanted={"by": by, "why": "carrying on after the pause", "at": time.time()})
     df.update_state(**changes)
     df.server_file(now=False, hold=False, holdUntil=0)
-    df.activity("pause", "Resumed" if by != "schedule" else "The pause ended", by=by)
+    df.activity("pause", "Resumed" if by != "schedule" else "The pause ended", by=by, action="resume")
     df.wake()
     left = protected(df.read_state())
     return "Resumed" + (". Still paused to protect your accounts: " + "; ".join(left) if left else "")
@@ -182,7 +182,7 @@ def file_event(event, by="you"):
     if action == "rename":
         text += f" to {event.get('newName') or 'new names'}"[:300]
     text += {"move": f" from {src} to {dst}", "copy": f" from {src} to {dst}", "upload": f" to {dst}", "mkdir": f" in {dst}"}.get(action, f" in {src}")
-    df.activity("you", text, by=by, names=names)
+    df.activity("you", text, by=by, names=names, action=action, count=count, newName=str(event.get("newName") or "")[:300], **{"from": src, "to": dst})
     cfg = df.config()
     shared = ["/Library/"] + [f"/{n}/{cfg['root']}/" for n in cfg["library"] + cfg["mirror"]]
     folders = {p for p in (src, dst) if p}
@@ -200,21 +200,24 @@ def needs(state, plan):
     out = []
     for key in ("stopped", *[k for k in state if k.endswith("Paused")]):
         if state.get(key):
-            out.append({"text": f"Paused to protect your accounts: {state[key]}", "step": "Deal with the reason first; then carry on.",
+            out.append({"title": "Paused to protect your accounts", "text": state[key], "step": "Deal with the reason first; then carry on.",
                         "actions": [{"label": "Carry on", "do": "carry-on", "body": {}}]})
     for name, a in (state.get("accounts") or {}).items():
         if a.get("state") in ("signin", "paused", "held"):
-            item = {"text": f"{name}: {a.get('error', a['state'])}", "step": df.next_step(a) if a["state"] != "held" else "", "actions": []}
+            title = {"signin": "Sign in again", "paused": "Paused after a refusal", "held": "Not used"}[a["state"]]
+            item = {"title": title, "account": name, "type": a.get("type", ""), "text": a.get("error", a["state"]), "step": df.next_step(a) if a["state"] == "paused" else "",
+                    "actions": []}
             if a["state"] == "paused" and time.time() >= a.get("notBefore", 0):
                 item["actions"] = [{"label": "Try once more", "do": "carry-on", "body": {"account": name}}]
             out.append(item)
     for n in plan.get("needs") or []:
-        size = df.human(n["bytes"])
-        text = (f"{n['count']} file(s) ({size}) left the library, and would go to the mirror's trash: {n['why']}" if n["kind"] == "removals"
-                else f"{n['count']} file(s) ({size}) are only in the mirror. They were there before Dragonfly kept a record")
-        out.append({"text": text, "step": "Nothing happens to them until you choose.", "sample": n["sample"][:50], "actions": [
-            {"label": "Move to trash", "do": "decide", "body": {"sig": n["sig"], "choice": "remove"}, "danger": True},
-            {"label": "Keep, bring into the library", "do": "decide", "body": {"sig": n["sig"], "choice": "keep"}}]})
+        files = f"{n['count']} file{'s' if n['count'] != 1 else ''} ({df.human(n['bytes'])})"
+        gone = n["kind"] == "removals"
+        out.append({"title": f"{files} left the library" if gone else f"{files} only in the mirror",
+                    "text": f"They would go to the mirror's trash: {n['why']}." if gone else "They were there before Dragonfly kept a record.",
+                    "step": "Nothing happens to them until you choose.", "sample": n["sample"][:50], "actions": [
+                        {"label": "Keep in the library", "do": "decide", "body": {"sig": n["sig"], "choice": "keep"}},
+                        {"label": "Move to trash", "do": "decide", "body": {"sig": n["sig"], "choice": "remove"}, "danger": True}]})
     return out
 
 
@@ -236,18 +239,18 @@ def schedule(cfg, state, status):
     phone = status.get("phone") or {}
     search = state.get("search") or {}
     accounts = [a.get("nextCheck") for a in (state.get("accounts") or {}).values() if a.get("state") in df.CONNECTED and a.get("nextCheck")]
-    rule = f"every night at {cfg['mirrorHour']:02d}:00"
+    rule = f"nightly at {cfg['mirrorHour']:02d}:00"
     if cfg["syncAfterMinutes"]:
-        rule += f", and {cfg['syncAfterMinutes']} minutes after a change (at most every {cfg['syncEveryHours']} h)"
+        rule += f", and {cfg['syncAfterMinutes']} min after changes"
     return [
-        {"name": "Sync", "last": stamp(state.get("mirrorAt")), "next": stamp(at), "why": why, "rule": rule},
-        {"name": "Sort the Keep inbox", "last": stamp(state.get("organizeAt")), "next": None if held else after(state.get("organizeAt"), cfg["organizeMinutes"] * 60),
+        {"id": "sync", "name": "Sync", "last": stamp(state.get("mirrorAt")), "next": stamp(at), "why": why, "rule": rule},
+        {"id": "inbox", "name": "Sort the Keep inbox", "last": stamp(state.get("organizeAt")), "next": None if held else after(state.get("organizeAt"), cfg["organizeMinutes"] * 60),
          "why": held, "rule": f"every {cfg['organizeMinutes']} minutes"},
-        {"name": "Phone backup", "last": phone.get("updatedAt"), "next": None, "why": held or ("" if phone.get("updatedAt") else "the phone isn't set up yet"),
-         "rule": "your phone decides: hourly while on Wi-Fi, when there is something new"},
-        {"name": "Free space of each account", "last": ((status.get("accounts") or {}).get("checkedAt")), "next": stamp(min(accounts)) if accounts else None, "why": "", "rule": "once a day, and before a sync"},
-        {"name": "Monthly check", "last": stamp(state.get("healthAt")), "next": None if held else after(state.get("healthAt"), cfg["healthDays"] * 86400), "why": held, "rule": f"every {cfg['healthDays']} days"},
-        {"name": "Search index", "last": stamp(search.get("builtAt")), "next": None, "why": "", "rule": "after changes, and rebuilt weekly"},
+        {"id": "phone", "name": "Phone backup", "last": phone.get("updatedAt"), "next": None, "why": held or ("" if phone.get("updatedAt") else "not set up yet"),
+         "rule": "hourly while on Wi-Fi"},
+        {"id": "space", "name": "Free space", "last": ((status.get("accounts") or {}).get("checkedAt")), "next": stamp(min(accounts)) if accounts else None, "why": "", "rule": "daily, and before a sync"},
+        {"id": "health", "name": "Account check", "last": stamp(state.get("healthAt")), "next": None if held else after(state.get("healthAt"), cfg["healthDays"] * 86400), "why": held, "rule": f"every {cfg['healthDays']} days"},
+        {"id": "search", "name": "Search index", "last": stamp(search.get("builtAt")), "next": None, "why": "", "rule": "after changes, and weekly"},
     ]
 
 

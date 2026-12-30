@@ -76,7 +76,7 @@ write_default_config() {
 # Dragonfly backup settings (bash). Run "dragonfly-backup setup" after changing CHARGING_ONLY.
 REMOTE="dflibrary:"                 # the library remote in ~/.config/rclone/rclone.conf
 CAMERA_DIRS="/sdcard/DCIM/Camera"   # space-separated; only the camera's own photos and videos
-KEEP_DIR="/sdcard/Keep"             # anything you put or share here is kept
+KEEP_DIR="/sdcard/Keep"             # anything you put or share here is kept in the library (and leaves the phone too)
 KEEP_DAYS=30                        # remove from the phone after this many days (once safe)
 DELETE=1                            # 0: never remove anything from the phone
 CHARGING_ONLY=0                     # 1: the hourly job waits for the charger too
@@ -131,10 +131,10 @@ Resume backup|resume'
   termux-job-scheduler --job-id "$JOB_ID" --script "$HOME/.local/bin/dragonfly-backup-job" \
     --network unmetered --period-ms 3600000 --persisted true "${extra[@]}" >/dev/null &&
     echo "✓ backs up every hour while on Wi-Fi$( ((CHARGING_ONLY)) && echo ' and charging')" ||
-    echo "! couldn't schedule the job: is the Termux:API app installed (from F-Droid, like Termux)?"
+    echo "! couldn't schedule the job: is the Termux:API app installed? https://f-droid.org/packages/com.termux.api/"
   grep -q '.local/bin' "$HOME/.bashrc" 2>/dev/null || echo 'export PATH="$HOME/.local/bin:$PATH"' >>"$HOME/.bashrc"
   echo "✓ share files or links to Termux (choose Edit for files) to keep them"
-  echo "✓ for home-screen buttons, install Termux:Widget from F-Droid and add its widget"
+  echo "✓ for home-screen buttons, install https://f-droid.org/packages/com.termux.widget/ and add its widget"
   echo "  Run the first backup now, with Termux open: dragonfly-backup run"
 }
 
