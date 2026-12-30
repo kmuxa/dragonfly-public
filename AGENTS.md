@@ -1,5 +1,19 @@
 # Repository Guidelines
 
+## External services: never raise an alarm (top priority)
+
+Dragonfly acts with people's real accounts: cloud storage, Google, Telegram, Todoist, calendars, status pages and feeds. **Nothing in it may behave in a way that could get an account flagged, rate-limited, locked or suspended.** This outranks every feature and convenience, for all outside services, in code, tests and anything you run by hand. It happened once: an expired 2FA code was retried every minute for ten hours, and the provider began refusing sign-ins.
+
+- **A refusal is final.** After a refused sign-in, 401, 403, 429, "too many", a lock or an answer you don't recognise: stop, report, wait for the user. Never retry it on a timer, at a restart, or by falling back to another route.
+- **Report it.** Say once, through the Telegram bot (and the dashboard), what was paused, why, and the next step. Then only the user's own action resumes it.
+- **Only silence may be retried** (timeouts, DNS, 5xx): a few times, further and further apart, then pause and report. Persist the count, so a restart or a crash loop can't start it over.
+- **Few contacts.** Reuse one signed-in session, cache, space and limit requests, and keep a hard limit that stops everything if something goes wrong. Respect `Retry-After` and each provider's terms (accounts per person, automation); if a feature may break them, keep it off until the user confirms.
+- **Every loop, timer, health check, restart policy and library default** (rclone retries by itself, for one) that reaches outside needs this check in review, and a test that counts contacts after a refusal, such as `test_a_refusal_is_never_retried`.
+- **If something running looks risky, pause it first**, then tell the user the reason and how to resolve it.
+- Tests and experiments use local stand-ins, never real providers or accounts.
+
+It lives in `deploy/files/dragonfly_files.py` (account states, `pace`, `report`), `deploy/files/phone/dragonfly-backup.sh` (`paused`), `install.sh` (`files_connect`) and `bridge/guard.go`. Requests from the bridge to anything but the user's own deployments go through a `newGuard` client.
+
 ## Project Structure & Module Organization
 
 Dragonfly is a Glance dashboard behind Google authentication. `entrypoint.sh` starts oauth2-proxy, Glance, and a Go calendar bridge in one container; only the proxy is externally accessible.

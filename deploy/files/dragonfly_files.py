@@ -10,7 +10,9 @@ made with `rclone config`) and files.json (which account is in which group).
                    rclone's WebDAV server for the file browser and the
                    Telegram inbox
     mirror         copy the library (group A) to the mirror (group B) now
-    health         check every account now (sign in, quota, write and read back)
+    accounts       read every connected account's free space now
+    resume [name]  carry on after a pause, once you've dealt with its reason
+    health         the monthly check now (accounts, write and read back, mirror)
     organize       sort Keep/_Inbox now (and turn WhatsApp exports into pages)
     status         print the status Dragonfly shows
     phone-config   print an rclone.conf for the phone (group A only)
@@ -24,15 +26,25 @@ mirror's .trash/<date>/ for trashDays. The phone deletes a file only after
 it was verified in the library and a later mirror run succeeded, which it
 learns from .status/server.json in the library.
 
+Providers lock accounts that misbehave, so this service never presses one that
+says no: a refusal stops that account (or task), sends you a Telegram message
+with the reason and the next step, and nothing is tried again until you act.
+Keep it that way: see "External services" in AGENTS.md.
+
+Only accounts that are signed in are used, so one that isn't never stops the
+others, and an account without room gets no new files (see "accounts" below).
+
 Only the Python standard library is used.
 """
 
 import fcntl
+import hashlib
 import json
 import os
 import re
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -56,6 +68,9 @@ STATE_FILE = os.path.join(STATE_DIR, "state.json")
 LOCK_FILE = os.path.join(STATE_DIR, ".lock")
 
 LIBRARY, MIRROR, BROWSE = "dflibrary", "dfmirror", "dfbrowse"
+# The library again, through the WebDAV server below, which is signed in already:
+# everyday reads and writes go this way, so they cost no new sign-in.
+KEEP = "dfkeep"
 OPENLIST_URL = os.environ.get("OPENLIST_URL", "http://files-browser:5244/files").rstrip("/")
 OPENLIST_USER = "admin"
 WEBDAV_ADDR = os.environ.get("FILES_WEBDAV_ADDR", ":8080")
@@ -74,6 +89,8 @@ DEFAULTS = {
     "createPolicy": "mfs",
     "organizeMinutes": 60,
     "maxConvertMB": 500,
+    "keepFreeMB": 200,
+    "severalAllowed": [],
 }
 
 # Where a sorted Keep file goes, by extension.
@@ -175,6 +192,10 @@ def update_state(**changes):
         _write_json(STATE_FILE, state, 0o600)
 
 
+class Busy(RuntimeError):
+    pass
+
+
 @contextmanager
 def task_lock(name):
     """Tasks never overlap, even when one is started by hand."""
@@ -183,7 +204,7 @@ def task_lock(name):
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise RuntimeError(f"{name} is already running")
+            raise Busy(f"{name} is already running")
         try:
             yield
         finally:
@@ -210,6 +231,8 @@ def load_config(remotes=None):
     for key in ("library", "mirror", "browse"):
         if not isinstance(cfg[key], list) or not all(isinstance(r, str) and NAME_RE.match(r) for r in cfg[key]):
             raise ConfigError(f'"{key}" in files.json must be a list of rclone remote names')
+    if not isinstance(cfg["severalAllowed"], list):
+        raise ConfigError('"severalAllowed" in files.json must be a list of providers, such as ["koofr"]')
     if not cfg["library"]:
         raise ConfigError('files.json names no "library" accounts (group A)')
     seen = {}
@@ -218,11 +241,11 @@ def load_config(remotes=None):
             if r in seen:
                 raise ConfigError(f'remote "{r}" is in both "{seen[r]}" and "{key}"')
             seen[r] = key
-            if r.lower() in (LIBRARY, MIRROR, BROWSE):
+            if r.lower() in (LIBRARY, MIRROR, BROWSE, KEEP):
                 raise ConfigError(f'"{r}" is a name Dragonfly uses itself; rename that remote')
     if not isinstance(cfg["root"], str) or not re.match(r"^[A-Za-z0-9][A-Za-z0-9_. -]{0,62}$", cfg["root"]):
         raise ConfigError('"root" must be a plain folder name, such as "Dragonfly"')
-    for key in ("mirrorHour", "healthDays", "trashDays", "maxDelete", "organizeMinutes", "maxConvertMB"):
+    for key in ("mirrorHour", "healthDays", "trashDays", "maxDelete", "organizeMinutes", "maxConvertMB", "keepFreeMB"):
         if not isinstance(cfg[key], int) or cfg[key] < 0:
             raise ConfigError(f'"{key}" must be a whole number')
     if not 0 <= cfg["mirrorHour"] <= 23:
@@ -234,14 +257,14 @@ def load_config(remotes=None):
     return cfg
 
 
-def group_remote(upstreams, root, policy):
+def group_remote(upstreams, root, policy, full=()):
     """The options of a group's remote: a union, or an alias when it has one account
-    (rclone refuses a union of one)."""
+    (rclone refuses a union of one). Full accounts get no new files (":nc")."""
     if len(upstreams) == 1:
         return {"type": "alias", "remote": f"{upstreams[0]}:{root}"}
     return {
         "type": "union",
-        "upstreams": " ".join(f"{r}:{root}" for r in upstreams),
+        "upstreams": " ".join(f"{r}:{root}" + (":nc" if r in full else "") for r in upstreams),
         "create_policy": policy,
         "action_policy": "epall",
         "search_policy": "ff",
@@ -249,25 +272,41 @@ def group_remote(upstreams, root, policy):
     }
 
 
-def union_env(name, upstreams, root, policy):
+def union_env(name, upstreams, root, policy, full=()):
     """rclone remotes defined by environment variables: nothing is written to rclone.conf."""
     key = f"RCLONE_CONFIG_{name.upper()}_"
-    return {key + k.upper(): v for k, v in group_remote(upstreams, root, policy).items()}
+    return {key + k.upper(): v for k, v in group_remote(upstreams, root, policy, full).items()}
 
 
-def remote_env(cfg):
-    env = union_env(LIBRARY, cfg["library"], cfg["root"], cfg["createPolicy"])
-    if cfg["mirror"]:
-        env.update(union_env(MIRROR, cfg["mirror"], cfg["root"], cfg["createPolicy"]))
+def remote_env(cfg, accounts=None):
+    """The library, mirror and browser remotes, from the accounts that are signed in.
+    rclone refuses a whole group when one of its accounts fails, so the others are
+    left out. accounts=None: every account in files.json."""
+    def usable(group, states):
+        return [r for r in cfg[group] if accounts is None or accounts.get(r, {}).get("state") in states]
+
+    full = {r for r, a in (accounts or {}).items() if a.get("state") == "full"}
+    env = {}
+    library, mirror = usable("library", ("ok", "full")), usable("mirror", ("ok", "full"))
+    if library:
+        env.update(union_env(LIBRARY, library, cfg["root"], cfg["createPolicy"], full))
+    if mirror:
+        env.update(union_env(MIRROR, mirror, cfg["root"], cfg["createPolicy"], full))
     # The browser's one tree: the library first, then every account as it is.
-    dirs = [f"Library={LIBRARY}:"] + [f"{r}={r}:" for r in cfg["library"] + cfg["mirror"] + cfg["browse"]]
+    dirs = [f"Library={LIBRARY}:"] if library else []
+    dirs += [f"{r}={r}:" for g in ("library", "mirror", "browse") for r in usable(g, CONNECTED)]
+    if not dirs:
+        return env
     key = f"RCLONE_CONFIG_{BROWSE.upper()}_"
     env.update({key + "TYPE": "combine", key + "UPSTREAMS": " ".join(f'"{d}"' if " " in d else d for d in dirs)})
     return env
 
 
-def phone_config(cfg):
-    """An rclone.conf with only group A and the library, for the phone."""
+def phone_config(cfg, accounts=None):
+    """An rclone.conf with only group A's signed-in accounts and the library, for the phone."""
+    library = [r for r in cfg["library"] if not accounts or accounts.get(r, {}).get("state") in ("ok", "full")]
+    if not library:
+        raise ConfigError("no library account is signed in yet; run ./install.sh --files")
     out = subprocess.run(["rclone", "--config", RCLONE_CONF, "config", "show"], capture_output=True, text=True, check=True).stdout
     sections, current = {}, None
     for line in out.splitlines():
@@ -278,15 +317,18 @@ def phone_config(cfg):
         elif current is not None and line.strip():
             sections[current].append(line)
     lines = ["# Dragonfly Files: the phone's rclone.conf (group A only). Keep it private:", "# it can read and write your library accounts.", ""]
-    for r in cfg["library"]:
+    for r in library:
         lines += [f"[{r}]", *sections.get(r, []), ""]
-    lines += [f"[{LIBRARY}]", *(f"{k} = {v}" for k, v in group_remote(cfg["library"], cfg["root"], cfg["createPolicy"]).items()), ""]
+    lines += [f"[{LIBRARY}]", *(f"{k} = {v}" for k, v in group_remote(library, cfg["root"], cfg["createPolicy"]).items()), ""]
     return "\n".join(lines)
 
 
 # ── rclone ─────────────────────────────────────────────────────────
 
-_ENV = dict(os.environ)
+# rclone's own habits, made gentle: no second try after an error, and few requests at once.
+GENTLE = {"RCLONE_RETRIES": "1", "RCLONE_LOW_LEVEL_RETRIES": "2", "RCLONE_TPSLIMIT": "3", "RCLONE_TPSLIMIT_BURST": "3"}
+_ENV = {**os.environ, **GENTLE}
+_env_lock = threading.Lock()
 
 
 class RcloneError(Exception):
@@ -295,9 +337,74 @@ class RcloneError(Exception):
         self.stderr = stderr
 
 
+class Refused(RcloneError):
+    """Not even tried: paused until the user resumes."""
+
+
+def rclone_env():
+    with _env_lock:
+        return dict(_ENV)
+
+
+def use_accounts(cfg, accounts):
+    """Point the library, mirror and browser remotes at these accounts. True if that changed them."""
+    new = remote_env(cfg, accounts)
+    prefixes = tuple(f"RCLONE_CONFIG_{n.upper()}_" for n in (LIBRARY, MIRROR, BROWSE))
+    with _env_lock:
+        old = {k: v for k, v in _ENV.items() if k.startswith(prefixes)}
+        for k in old:
+            del _ENV[k]
+        _ENV.update(new)
+    return old != new
+
+
+def has_remote(name):
+    with _env_lock:
+        return f"RCLONE_CONFIG_{name.upper()}_TYPE" in _ENV
+
+
+SPACING = 3.0  # seconds between sign-ins; rclone's Mega page: closer ones get an account blocked
+
+
+def contacts_providers(args):
+    return args[0] not in ("config", "listremotes", "obscure") and not any(a.startswith(f"{KEEP}:") for a in args)
+
+
+def pace():
+    """Every rclone run signs in again, so they are spaced, counted and limited. This is
+    the last line of defence: whatever goes wrong elsewhere, it can't become a flood."""
+    state = read_state()
+    if state.get("stopped"):
+        raise Refused(f"stopped: {state['stopped']}")
+    hourly = 25 + 6 * len(state.get("accounts") or {})
+    os.makedirs(STATE_DIR, exist_ok=True)
+    path = os.path.join(STATE_DIR, "launches.json")
+    with open(os.path.join(STATE_DIR, ".launches.lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        now = time.time()
+        times = [t for t in _read_json(path, []) if now - 86400 < t <= now]
+        if len([t for t in times if t > now - 3600]) >= hourly or len(times) >= 3 * hourly:
+            reason = f"more sign-ins than expected ({len(times)} today); something is wrong"
+            update_state(stopped=reason)
+            report("all cloud accounts", reason, "look at docker logs dragonfly-files-sync-1 before you resume")
+            raise Refused(f"stopped: {reason}")
+        if times and now - times[-1] < SPACING:
+            time.sleep(SPACING - (now - times[-1]))
+        _write_json(path, times + [time.time()])
+
+
+def report(what, reason, step):
+    """Something was paused: say what, why and what to do. Once: callers pause only once."""
+    log(f"paused: {what}: {reason}")
+    notify(f"⏸ Dragonfly Files paused {what}\n\nWhy: {reason}\n\nNext: {step}\n\nNothing is tried again until you do. "
+           "Then send /resume here (or run ./install.sh --files on the server).")
+
+
 def rclone(*args, data=None, timeout=None, ok_codes=(0,)):
+    if contacts_providers(args):
+        pace()
     cmd = ["rclone", "--config", RCLONE_CONF, *args]
-    p = subprocess.run(cmd, input=data, capture_output=True, timeout=timeout, env=_ENV)
+    p = subprocess.run(cmd, input=data, capture_output=True, timeout=timeout, env=rclone_env())
     if p.returncode not in ok_codes:
         stderr = p.stderr.decode(errors="replace")
         raise RcloneError(rclone_reason(stderr, p.returncode), stderr)
@@ -370,6 +477,337 @@ def move_unique(src, dst_dir, name):
     raise RcloneError(f"too many files named {name} in {dst_dir}")
 
 
+# ── accounts ───────────────────────────────────────────────────────
+#
+# Each account has a state, kept in state.json so a restart doesn't sign in
+# again for nothing:
+#   ok       signed in, with room for new files
+#   full     signed in, but less than keepFreeMB free: its files stay in use, new ones go elsewhere
+#   nospace  signed in, but the provider gives it no storage at all
+#   signin   the provider refused the sign-in, or it was never finished: ./install.sh --files
+#   paused   the provider refused something else, or we don't know what happened: you decide
+#   held     never contacted: a second account at a provider that allows one each
+#   down     no answer (network trouble, not a refusal): three more tries, hours apart, then paused
+# Only "down" is ever tried again without you.
+
+CONNECTED = ("ok", "full", "nospace")
+AWAY = ("signin", "paused", "held", "down", "")
+# Backends that sign in through a browser: nothing works without the token that gives.
+OAUTH = {"drive", "pcloud", "onedrive", "dropbox", "box"}
+CHECK_EVERY = 24 * 3600  # and before each mirror run
+NETWORK_TRIES = (1800, 2 * 3600, 6 * 3600)
+MEGA_WAIT = 24 * 3600  # after "too many sign-ins": Mega says an hour, rclone's users have seen days
+FIX = "run ./install.sh --files on the server"
+# Providers whose terms allow one (free) account per person, or that count on it.
+ONE_EACH = {"mega": "Mega", "koofr": "Koofr", "pcloud": "pCloud", "filen": "Filen"}
+NETWORK_RE = re.compile(r"dial tcp|i/o timeout|no such host|connection (refused|reset)|network is unreachable|no route to host|handshake timeout|unexpected EOF|deadline exceeded|timed out|HTTP error 5\d\d|\b50[0234]\b|Bad Gateway|Service Unavailable|Resource temporarily", re.I)
+LIMIT_RE = re.compile(r"rate.?limit|too many|\b429\b|dailyLimit|downloadQuota|throttl", re.I)
+FULL_RE = re.compile(r"max_storage|storage (is )?(full|reached)|maximum storage|quota ?exceeded|not enough (quota|space|storage)|insufficient (storage|space)|storageQuotaExceeded", re.I)
+
+
+def account_groups(cfg):
+    return [(g, r) for g in ("library", "mirror", "browse") for r in cfg[g]]
+
+
+def remote_sections():
+    """rclone.conf as {remote: {option: value}}. Never logged: it holds sign-ins."""
+    return json.loads(rclone("config", "dump", timeout=60).stdout or b"{}")
+
+
+def fingerprint(section):
+    return hashlib.sha256(json.dumps(section, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def unfinished_signin(section):
+    """Why this account can't work as it is saved, without contacting it, or None.
+    Trying anyway only gets the account locked."""
+    kind = section.get("type", "")
+    if kind == "mega" and section.get("2fa") and not section.get("session_id"):
+        return f"needs a fresh 2FA code: the one saved has expired; {FIX}"
+    if kind in OAUTH and not section.get("token"):
+        if section.get("service_account_file") or section.get("service_account_credentials") or section.get("env_auth") == "true" or section.get("access_token") or section.get("client_credentials") == "true":
+            return None
+        return f"the browser sign-in wasn't finished, so no token was saved; {FIX}"
+    return None
+
+
+MEGA_LOCKED = "Mega is refusing sign-ins after too many of them"
+
+
+def explain(kind, error):
+    """(state, message) for what rclone said, in words that say what to do."""
+    if kind == "mega" and re.search(r"over quota|enough quota", error):
+        return "paused", "Mega says it is over its storage or transfer quota"
+    if FULL_RE.search(error):
+        return "full", "the provider says its storage is full"
+    if kind == "mega":
+        # rclone shows Mega's error numbers with the texts they have for uploads.
+        if "couldn't login" in error:
+            if "The upload failed" in error:  # EFAILED
+                return "signin", f"Mega refused the 2FA code (wrong or expired); {FIX}"
+            if "Too many concurrent IP" in error or "Rate limit" in error:  # ETOOMANY
+                return "paused", MEGA_LOCKED
+            if "Multi-factor" in error:  # EMFAREQUIRED
+                return "signin", f"Mega wants a 2FA code; {FIX}"
+            if "not found" in error:  # ENOENT
+                return "signin", f"Mega doesn't know this email and password; {FIX}"
+        if "expired user session" in error:  # ESID
+            return "signin", f"Mega ended the session; {FIX}"
+    if re.search(r"empty token found|invalid_grant|invalid_client|token (has been )?(expired|revoked)|Invalid 'access_token'|expired_access_token|invalid_access_token|reconnect", error):
+        return "signin", f"the sign-in has expired or was refused; {FIX}"
+    if LIMIT_RE.search(error):
+        return "paused", f"the provider says it gets too many requests: {error[:200]}"
+    if NETWORK_RE.search(error):
+        return "down", error[:300]
+    return "paused", error[:300]  # unknown: better to ask you than to press on
+
+
+def check_account(cfg, name, section, write_test):
+    """Sign in, read the free space and (the first time) write a file."""
+    kind = section.get("type", "")
+    acct = {"type": kind, "checkedAt": iso()}
+    reason = unfinished_signin(section)
+    if reason:
+        return {**acct, "state": "signin", "error": reason}
+    try:
+        try:
+            acct.update(about(name))
+        except RcloneError as e:
+            if "doesn't support about" not in str(e):
+                raise
+            rclone("lsf", f"{name}:", "--max-depth", "1", timeout=180)
+        reserve = cfg["keepFreeMB"] * 1024 * 1024
+        if acct.get("total") == 0 and not acct.get("used"):
+            return {**acct, "state": "nospace", "error": "the provider gives this account no storage (0 B in total); see docs/files.md"}
+        if "free" in acct and acct["free"] < reserve:
+            return {**acct, "state": "full"}
+        if write_test:
+            canary(cfg, name)
+            acct["wroteAt"] = time.time()
+        return {**acct, "state": "ok"}
+    except Refused:
+        raise
+    except (RcloneError, ValueError, subprocess.TimeoutExpired) as e:
+        state, message = explain(kind, str(e))
+        return {**acct, "state": state, "error": message}
+
+
+def canary(cfg, name):
+    path = f"{name}:{cfg['root']}/.health/canary.txt"
+    token = f"dragonfly {iso()} {secrets.token_hex(8)}\n".encode()
+    rcat(path, token)
+    if cat(path) != token:
+        raise RcloneError("the file read back differs from the one written")
+
+
+def held_accounts(cfg, sections):
+    """Second accounts at a provider that allows one each, unless files.json allows them."""
+    first, held = {}, {}
+    for _, name in account_groups(cfg):
+        kind = sections.get(name, {}).get("type", "")
+        if kind not in ONE_EACH or kind in cfg["severalAllowed"]:
+            continue
+        if kind in first:
+            held[name] = (f"a second {ONE_EACH[kind]} account next to {first[kind]}. Providers that allow one free account per "
+                          f"person can suspend both. If they belong to different people or are paid for, {FIX} and say so")
+        else:
+            first[kind] = name
+    return held
+
+
+def next_step(acct):
+    if acct["state"] == "signin":
+        return f"{FIX}; it signs in to this account again with you"
+    if acct.get("notBefore"):
+        when = datetime.fromtimestamp(acct["notBefore"]).strftime("%a %H:%M")
+        return f"leave it alone until {when}, check that you can sign in on the provider's website, then {FIX}"
+    return "check that you can sign in on the provider's website and look for an email from them"
+
+
+def refresh_accounts(cfg, force=False):
+    """Check the accounts that are due (force: every connected one, for its free space
+    now), publish their status and point the groups at those that work. One that was
+    refused is never due. Returns ({name: account}, whether the groups changed)."""
+    known = read_state().get("accounts") or {}
+    try:
+        with task_lock("accounts"):
+            accounts = check_due(cfg, known, force)
+    except Busy:  # another run is checking them: use what is known
+        accounts = known
+    return accounts, use_accounts(cfg, accounts)
+
+
+def signed_in_by_you():
+    """Accounts ./install.sh --files has just signed in to with you."""
+    path = os.path.join(CONFIG_DIR, ".resume")
+    try:
+        with open(path, encoding="utf-8") as f:
+            names = set(f.read().split("\n")) - {""}
+        os.unlink(path)
+    except OSError:
+        return set()
+    resume_tasks()
+    return names
+
+
+def check_due(cfg, known, force):
+    sections = remote_sections()
+    held = held_accounts(cfg, sections)
+    fresh = signed_in_by_you()
+    now = time.time()
+    accounts, checked, news = {}, [], []
+    for group, name in account_groups(cfg):
+        old = known.get(name) or {}
+        state = old.get("state")
+        if name in held:
+            accounts[name] = {**old, "group": group, "type": sections[name]["type"], "state": "held", "error": held[name]}
+            if state != "held":
+                log(f"accounts: {name}: held: {held[name]}")
+                news.append(f"⏸ {name} is not being used: {held[name]}, or take it out of files.json")
+            continue
+        changed = old.get("fp") != fingerprint(sections.get(name, {}))
+        if state in CONNECTED:
+            # "force" just after a check would only be one more sign-in.
+            due = now >= old.get("nextCheck", 0) or (force and now - old.get("checked", 0) > 600)
+        elif state == "down":
+            due = changed or now >= old.get("nextCheck", 0)
+        else:  # new, resumed, no longer held, or its sign-in was changed by you
+            due = state in (None, "", "held") or changed
+        if name in fresh:
+            due = True
+        elif now < old.get("notBefore", 0):
+            due = False
+        if not due:
+            accounts[name] = {**old, "group": group}
+            continue
+        accounts[name] = {**check_account(cfg, name, sections.get(name, {}), write_test=state not in CONNECTED), "group": group}
+        checked.append(name)
+    if checked:
+        settle(cfg, known, accounts, checked, news)
+    if accounts != known:
+        update_state(accounts=accounts)
+        publish_accounts(cfg, accounts)
+    tell(news)
+    return accounts
+
+
+def tell(news):
+    if news:
+        paused = any(n.startswith("⏸") for n in news)
+        notify("Dragonfly Files\n\n" + "\n\n".join(news) + ("\n\nPaused accounts are left alone until you act. After that, "
+               "./install.sh --files signs in again, or /resume here tries once more." if paused else ""))
+
+
+def settle(cfg, known, accounts, checked, news):
+    """What the checks mean: carry on, wait, or pause and report."""
+    now = time.time()
+    # Everything that worked going quiet at once is this server's connection.
+    before = [n for n in checked if (known.get(n) or {}).get("state") in CONNECTED]
+    if len(before) > 1 and all(accounts[n]["state"] == "down" for n in before):
+        log("accounts: none can be reached; is this server online? Keeping them, next look in 2 hours")
+        for n in before:
+            accounts[n] = {**known[n], "nextCheck": now + 7200, "checked": now}
+        checked = [n for n in checked if n not in before]
+    sections = remote_sections()  # signing in may have saved a session or a new token
+    for name in checked:
+        acct, old = accounts[name], known.get(name) or {}
+        fine = acct["state"] in CONNECTED
+        acct.update(fp=fingerprint(sections.get(name, {})), checked=now, everOk=bool(old.get("everOk")) or acct["state"] in ("ok", "full"))
+        if fine:
+            acct["nextCheck"] = now + CHECK_EVERY
+        elif acct["state"] == "down":
+            tries = old.get("tries", 0) + 1
+            if tries > len(NETWORK_TRIES):
+                acct.update(state="paused", error=f"no answer in {tries} tries over several hours: {acct['error']}")
+            else:
+                acct.update(tries=tries, nextCheck=now + NETWORK_TRIES[tries - 1])
+        if acct.get("error") == MEGA_LOCKED:
+            acct["notBefore"] = now + MEGA_WAIT
+        if acct["state"] != old.get("state"):
+            log(f"accounts: {name}: {acct['state']}{': ' + acct['error'] if acct.get('error') else ''}")
+            if acct["state"] in ("signin", "paused"):
+                news.append(f"⏸ {name} is paused: {acct['error']}\n   Next: {next_step(acct)}")
+            elif acct["state"] == "down" and old.get("state") in CONNECTED:
+                news.append(f"⚠️ {name} doesn't answer; {len(NETWORK_TRIES)} more tries over the next hours, then it's paused: {acct['error']}")
+            elif old.get("everOk") and fine and old.get("state") not in CONNECTED:
+                news.append(f"✅ {name} is connected again")
+            elif acct["state"] in ("full", "nospace"):
+                news.append(f"⚠️ {name}: " + acct.get("error", "full, so new files go to the other accounts in its group"))
+
+
+def set_aside(cfg, name, error):
+    """Another part of the service found this account failing: record it like a check would."""
+    accounts = read_state().get("accounts") or {}
+    if name not in accounts:
+        return None
+    old = accounts[name]
+    state, message = explain(old.get("type", ""), error)
+    known = {name: old}
+    new = {name: {**{k: old[k] for k in ("group", "type", "total", "used", "free") if k in old}, "checkedAt": iso(), "state": state, "error": message}}
+    news = []
+    settle(cfg, known, new, [name], news)
+    accounts[name] = new[name]
+    update_state(accounts=accounts)
+    publish_accounts(cfg, accounts)
+    tell(news)
+    return new[name]["state"]
+
+
+def resume_tasks():
+    state = read_state()
+    changes = {k: None for k in state if k.endswith("Paused")}
+    if state.get("mirrorPaused"):
+        changes["mirrorAt"] = None
+    update_state(stopped=None, **changes)
+
+
+def resume(name=None):
+    """You dealt with the reason: let paused accounts and tasks go on. Says what it did."""
+    resume_tasks()
+    accounts, lines = read_state().get("accounts") or {}, []
+    for n, a in accounts.items():
+        if name and n != name or a.get("state") not in ("paused", "down", "signin", "held"):
+            continue
+        if a["state"] in ("signin", "held"):
+            lines.append(f"{n}: {a['error']}")
+        elif time.time() < a.get("notBefore", 0):
+            lines.append(f"{n}: not yet. Trying now could make it worse; leave it until {datetime.fromtimestamp(a['notBefore']).strftime('%a %H:%M')}")
+        else:
+            accounts[n] = {**a, "state": "", "tries": 0}
+            lines.append(f"{n}: tried once more within a minute")
+    update_state(accounts=accounts)
+    return "\n".join(lines) or "Nothing else was paused."
+
+
+def publish_accounts(cfg, accounts):
+    shown = ("group", "type", "state", "error", "total", "used", "free", "checkedAt")
+    rows = [{"name": n, **{k: accounts[n][k] for k in shown if k in accounts[n]}} for _, n in account_groups(cfg) if n in accounts]
+    update_status("accounts", {"checkedAt": iso(), "list": rows})
+
+
+def in_state(cfg, accounts, group, states):
+    return [r for r in cfg[group] if accounts.get(r, {}).get("state") in states]
+
+
+def room(cfg, accounts, group):
+    """Bytes a group can still take, leaving keepFreeMB in each account; None: unknown."""
+    reserve = cfg["keepFreeMB"] * 1024 * 1024
+    total = 0
+    for r in in_state(cfg, accounts, group, ("ok",)):
+        if "free" not in accounts[r]:
+            return None
+        total += max(0, accounts[r]["free"] - reserve)
+    return total
+
+
+def human(n):
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024:
+            return f"{n:.0f} {unit}" if unit in ("B", "KB") else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} TB"
+
+
 # ── Telegram ───────────────────────────────────────────────────────
 
 
@@ -433,27 +871,31 @@ def safe_name(name):
 
 def task_organize(cfg):
     """Sort Keep/_Inbox into Keep/<category>/<YYYY-MM>/, and WhatsApp exports into pages."""
-    inbox = f"{LIBRARY}:Keep/_Inbox"
+    inbox = f"{KEEP}:Keep/_Inbox"
     items = [i for i in lsjson(inbox, "-R", "--files-only") if not i["Name"].startswith(".")]
     sorted_count = converted = 0
-    errors = []
+    errors, notes = [], []
     for item in items:
         src = f"{inbox}/{item['Path']}"
         try:
             chat = whatsapp_export.chat_name_from(item["Name"]) if item["Name"].lower().endswith(".zip") else None
-            if chat:
+            if chat and item.get("Size", 0) > cfg["maxConvertMB"] * 1024 * 1024:
+                notes.append(f"{item['Name']}: bigger than maxConvertMB ({cfg['maxConvertMB']} MB); left in the inbox")
+            elif chat:
                 convert_whatsapp(cfg, src, item, chat)
                 converted += 1
             else:
-                move_unique(src, f"{LIBRARY}:Keep/{category_of(item['Name'])}/{month_of(item)}", item["Name"])
+                move_unique(src, f"{KEEP}:Keep/{category_of(item['Name'])}/{month_of(item)}", item["Name"])
                 sorted_count += 1
         except Exception as e:  # noqa: BLE001 - one bad file mustn't stop the rest
             errors.append(f"{item['Name']}: {e}")
             log("organize:", item["Name"], e)
+            if len(errors) >= 3:  # it isn't the files
+                break
     rclone("rmdirs", inbox, "--leave-root", timeout=600, ok_codes=(0, 3))
     result = {"lastRun": iso(), "ok": not errors, "sorted": sorted_count, "converted": converted}
-    if errors:
-        result["message"] = "; ".join(errors[:3])
+    if errors or notes:
+        result["message"] = "; ".join((errors + notes)[:3])
     update_status("inbox", result)
     if sorted_count or converted:
         log(f"organize: sorted {sorted_count}, turned {converted} WhatsApp export(s) into pages")
@@ -461,10 +903,8 @@ def task_organize(cfg):
 
 
 def convert_whatsapp(cfg, src, item, chat):
-    if item.get("Size", 0) > cfg["maxConvertMB"] * 1024 * 1024:
-        raise RuntimeError(f"bigger than maxConvertMB ({cfg['maxConvertMB']} MB); left in the inbox")
     day = (parse_iso(item.get("ModTime", "")) or utcnow()).strftime("%Y-%m-%d")
-    base = f"{LIBRARY}:Keep/WhatsApp/{safe_name(chat)}"
+    base = f"{KEEP}:Keep/WhatsApp/{safe_name(chat)}"
     dest = f"{base}/{day}"
     n = 2
     while exists(dest):
@@ -480,51 +920,116 @@ def convert_whatsapp(cfg, src, item, chat):
     log(f"organize: WhatsApp chat {chat!r}: {info['messages']} messages, {info['media']} files → {dest}")
 
 
+def mirror_plan(room_left):
+    """What the mirror still needs: (bytes needed, files that fit in room_left or None for all)."""
+    skip = ("--exclude", "/.trash/**", "--exclude", "/.health/**")
+    listing = ("-R", "--files-only", "--no-modtime", "--no-mimetype")
+    there = {i["Path"]: i["Size"] for i in lsjson(f"{MIRROR}:", *listing, *skip)}
+    todo = [i for i in lsjson(f"{LIBRARY}:", *listing, *skip) if there.get(i["Path"]) != i["Size"]]
+    need = sum(max(0, i["Size"]) for i in todo)
+    if room_left is None or need <= room_left:
+        return need, None
+    fits = []
+    for i in todo:
+        if max(0, i["Size"]) <= room_left:
+            room_left -= max(0, i["Size"])
+            fits.append(i["Path"])
+    return need, fits
+
+
 def task_mirror(cfg):
-    """Library → mirror. Deletions go to the mirror's .trash/<date>/ first."""
-    if not cfg["mirror"]:
-        result = {"lastRun": iso(), "ok": False, "message": 'no "mirror" accounts in files.json: the library has no second copy'}
-        update_status("mirror", result)
-        return result
-    started = time.monotonic()
-    today = datetime.now().strftime("%Y-%m-%d")
-    args = [
-        "sync", f"{LIBRARY}:", f"{MIRROR}:",
-        "--backup-dir", f"{MIRROR}:.trash/{today}",
-        "--exclude", "/.trash/**", "--exclude", "/.health/**",
-        "--max-delete", str(cfg["maxDelete"]),
-        "--transfers", "4", "--checkers", "8",
-        "--use-json-log", "-v", "--stats", "0",
-    ]
+    """Library → mirror, after checking which accounts work and whether it fits.
+    Deletions go to the mirror's .trash/<date>/ first."""
     result = {"lastRun": iso(), "ok": False}
+    started = time.monotonic()
     try:
-        p = rclone(*args, timeout=None)
-        copied = deleted = 0
-        for line in p.stderr.decode(errors="replace").splitlines():
-            try:
-                msg = json.loads(line).get("msg", "")
-            except ValueError:
-                continue
-            copied += msg.startswith("Copied")
-            deleted += msg == "Moved into backup dir"
-        result.update(ok=True, copied=copied, deleted=deleted, seconds=int(time.monotonic() - started))
-        prune_trash(cfg)
-        # The phone deletes only what was verified before this moment.
-        rcat(f"{LIBRARY}:.status/server.json", json.dumps({"mirrorAt": int(time.time()), "at": iso()}).encode())
-        log(f"mirror: done in {result['seconds']}s, {copied} copied, {deleted} moved to the mirror's trash")
-    except (RcloneError, subprocess.TimeoutExpired) as e:
+        if not cfg["mirror"]:
+            raise RcloneError('no "mirror" accounts in files.json: the library has no second copy')
+        accounts, changed = refresh_accounts(cfg, force=True)  # their free space now
+        if changed:
+            restart_webdav()
+        mirror_run(cfg, accounts, result)
+        result["seconds"] = int(time.monotonic() - started)
+        log(f"mirror: done in {result['seconds']}s, {result['copied']} copied, {result['deleted']} moved to the mirror's trash")
+    except (RcloneError, ValueError, subprocess.TimeoutExpired) as e:
         result["message"] = str(e)
         if "max-delete threshold" in getattr(e, "stderr", ""):
             result["message"] = (f"stopped: more than {cfg['maxDelete']} files would leave the mirror. If you meant to "
                                  "delete them from the library, raise maxDelete in files.json or run the mirror by hand")
         log("mirror: failed:", result["message"])
-        notify(f"Dragonfly Files: the nightly mirror failed: {result['message']}")
+        if getattr(e, "stderr", "") and "max-delete" not in e.stderr:
+            state, why = explain("", str(e))
+            if state in ("signin", "paused"):
+                update_state(mirrorPaused=f"the mirror: {why}")
+                result["message"] = f"paused: {why}"
+                report("the nightly mirror", why, "check that the accounts still work on their websites")
     previous = (read_status().get("mirror") or {})
+    if not result["ok"] and result.get("message") != previous.get("message") and not read_state().get("mirrorPaused"):
+        notify(f"Dragonfly Files: the mirror needs attention: {result.get('message')}")
     result["lastOk"] = result["lastRun"] if result["ok"] else previous.get("lastOk")
     update_status("mirror", result)
-    if result["ok"]:
-        index_browser()
+    if result["ok"] and (result["copied"] or result["deleted"]):
+        index_browser()  # it lists every account, so only when there is something new
     return result
+
+
+def mirror_run(cfg, accounts, result):
+    if not in_state(cfg, accounts, "library", ("ok", "full")):
+        raise RcloneError("no library account (group A) is connected, so there is nothing to copy")
+    if not in_state(cfg, accounts, "mirror", ("ok", "full")):
+        raise RcloneError("no mirror account (group B) is connected, so there is nowhere to copy to")
+    away = [r for r in in_state(cfg, accounts, "mirror", AWAY) if accounts[r].get("everOk")]
+    if away:
+        raise RcloneError(f"waiting for {', '.join(away)}, which holds part of the mirror: without it, its files would be "
+                          "copied twice. Sign in to it again, or take it out of files.json if it's gone for good")
+    missing = in_state(cfg, accounts, "library", AWAY)
+    room_left = room(cfg, accounts, "mirror")
+    need, fits = mirror_plan(room_left)
+    options = [
+        "--exclude", "/.trash/**", "--exclude", "/.health/**",
+        "--transfers", "2", "--checkers", "4",
+        "--use-json-log", "-v", "--stats", "0",
+    ]
+    if fits is not None:
+        # Copy what fits rather than failing half way; nothing is deleted.
+        short = (f"the mirror (group B) is out of room: {human(need)} to copy, {human(room_left)} free. "
+                 "Add an account to it or free some space")
+        copied = 0
+        if fits:
+            with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt") as f:
+                f.write("\n".join(fits) + "\n")
+                f.flush()
+                # --files-from-raw replaces the excludes: the list already leaves those out.
+                copied = count_changes(rclone("copy", f"{LIBRARY}:", f"{MIRROR}:", "--files-from-raw", f.name, *options[4:], timeout=None))[0]
+        result.update(copied=copied, deleted=0)
+        raise RcloneError(f"{short} ({copied} file(s) copied)")
+    if missing:
+        # Their files aren't visible now, and mustn't look deleted: copy only.
+        p = rclone("copy", f"{LIBRARY}:", f"{MIRROR}:", *options, timeout=None)
+    else:
+        today = datetime.now().strftime("%Y-%m-%d")
+        p = rclone("sync", f"{LIBRARY}:", f"{MIRROR}:", "--backup-dir", f"{MIRROR}:.trash/{today}",
+                   "--max-delete", str(cfg["maxDelete"]), *options, timeout=None)
+    copied, deleted = count_changes(p)
+    result.update(ok=True, copied=copied, deleted=deleted)
+    prune_trash(cfg)
+    if missing:
+        result["note"] = f"without {', '.join(missing)} (not connected): nothing is removed from the mirror or the phone meanwhile"
+        return
+    # The phone deletes only what was verified before this moment.
+    rcat(f"{LIBRARY}:.status/server.json", json.dumps({"mirrorAt": int(time.time()), "at": iso()}).encode())
+
+
+def count_changes(p):
+    copied = deleted = 0
+    for line in p.stderr.decode(errors="replace").splitlines():
+        try:
+            msg = json.loads(line).get("msg", "")
+        except ValueError:
+            continue
+        copied += msg.startswith("Copied")
+        deleted += msg == "Moved into backup dir"
+    return copied, deleted
 
 
 def prune_trash(cfg):
@@ -536,39 +1041,38 @@ def prune_trash(cfg):
 
 
 def task_health(cfg):
-    """Sign in to every account, read its quota, write a file and read it back."""
-    try:
-        types = remote_types()
-    except RcloneError as e:
-        types = {}
-        log("health: can't list remotes:", e)
+    """Every connected account: read its free space, write a file and read it back."""
+    states, changed = refresh_accounts(cfg, force=True)
+    for group, name in account_groups(cfg):
+        state = states.get(name) or {}
+        if state.get("state") == "ok" and time.time() - state.get("wroteAt", 0) > 86400:  # a full one can't take a file
+            try:
+                canary(cfg, name)
+            except Refused:
+                raise
+            except (RcloneError, subprocess.TimeoutExpired) as e:
+                set_aside(cfg, name, str(e))
+                changed = True
+    states = read_state().get("accounts") or {}
+    use_accounts(cfg, states)
+    if changed:
+        restart_webdav()
     accounts = []
-    groups = [("library", r) for r in cfg["library"]] + [("mirror", r) for r in cfg["mirror"]] + [("browse", r) for r in cfg["browse"]]
-    for group, name in groups:
-        acct = {"name": name, "group": group, "type": types.get(name, ""), "checkedAt": iso(), "ok": False}
-        try:
-            acct.update(about(name))
-        except (RcloneError, ValueError, subprocess.TimeoutExpired) as e:
-            acct["quotaError"] = str(e)
-        try:
-            path = f"{name}:{cfg['root']}/.health/canary.txt"
-            token = f"dragonfly {iso()} {secrets.token_hex(8)}\n".encode()
-            rcat(path, token)
-            if cat(path) != token:
-                raise RcloneError("the file read back differs from the one written")
-            acct["ok"] = True
-        except (RcloneError, subprocess.TimeoutExpired) as e:
-            acct["error"] = str(e)
+    for group, name in account_groups(cfg):
+        state = states.get(name) or {}
+        acct = {"name": name, "group": group, "type": state.get("type", ""), "checkedAt": iso(), "ok": state.get("state") in ("ok", "full")}
+        acct.update({k: state[k] for k in ("total", "used", "free", "error") if k in state})
         accounts.append(acct)
         log(f"health: {name}: {'ok' if acct['ok'] else acct.get('error')}")
     result = {"lastRun": iso(), "accounts": accounts, "ok": all(a["ok"] for a in accounts)}
-    if cfg["mirror"]:
+    if has_remote(LIBRARY) and has_remote(MIRROR):
         result.update(mirror_check())
         result["ok"] = result["ok"] and result.get("mirrorMissing", 1) == 0 and result.get("mirrorDiffer", 1) == 0
     update_status("health", result)
     lines = ["Dragonfly Files: monthly check"]
     for a in accounts:
-        lines.append(f"{'✅' if a['ok'] else '❌'} {a['name']} ({a['group']}){'' if a['ok'] else ': ' + a.get('error', '')}")
+        space = f": {human(a['free'])} free of {human(a['total'])}" if "free" in a and "total" in a else ""
+        lines.append(f"{'✅' if a['ok'] else '❌'} {a['name']} ({a['group']}){space if a['ok'] else ': ' + a.get('error', '')}")
     if "mirrorMissing" in result:
         lines.append(f"Mirror: {result['mirrorMissing']} missing, {result['mirrorDiffer']} different")
     elif result.get("mirrorError"):
@@ -605,7 +1109,7 @@ def mirror_check():
 def task_phone():
     """The phone writes .status/phone.json into the library after each run."""
     try:
-        data = json.loads(cat(f"{LIBRARY}:.status/phone.json"))
+        data = json.loads(cat(f"{KEEP}:.status/phone.json"))
     except (RcloneError, ValueError, subprocess.TimeoutExpired):
         data = None
     update_status("phone", data if isinstance(data, dict) else {"seen": False})
@@ -714,10 +1218,24 @@ def telegram_loop(cfg_ref):
         try:
             updates = tg_api("getUpdates", {"offset": offset, "timeout": 50, "allowed_updates": '["message","channel_post"]'}, timeout=70)
             backoff = 5
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403, 404, 409):  # a wrong token, or another program reading this bot
+                why = "another program reads this bot's messages" if e.code == 409 else "Telegram refuses the bot's token"
+                log(f"telegram: {why} (HTTP {e.code}); the inbox is off until files-sync restarts")
+                update_status("telegram", {"enabled": False, "message": why})
+                return
+            try:
+                wait = int(json.load(e).get("parameters", {}).get("retry_after", 0))
+            except (ValueError, AttributeError):
+                wait = 0
+            log(f"telegram: HTTP {e.code}; next try in {max(wait, backoff)}s")
+            time.sleep(max(wait, backoff))
+            backoff = min(backoff * 2, 900)
+            continue
         except Exception as e:  # noqa: BLE001
-            log("telegram: getUpdates failed:", e)
+            log("telegram: getUpdates failed:", type(e).__name__)
             time.sleep(backoff)
-            backoff = min(backoff * 2, 300)
+            backoff = min(backoff * 2, 900)
             continue
         for update in updates:
             offset = update["update_id"] + 1
@@ -757,9 +1275,19 @@ def save_message(cfg, msg):
     if text in ("/start", "/help"):
         return ("Send or forward anything here and Dragonfly keeps it in Keep: photos, videos, files, "
                 "voice notes, links and notes. WhatsApp: Export chat, share the zip here (up to 20 MB). "
-                "/status shows the backup status.")
+                "/status shows the backup status, /resume carries on after a pause.")
     if text == "/status":
         return status_text()
+    if text.split()[0:1] == ["/resume"]:
+        return resume(" ".join(text.split()[1:]) or None)
+    accounts = read_state().get("accounts")
+    if accounts is not None:
+        if not in_state(cfg, accounts, "library", ("ok", "full")):
+            return f"Not saved: no library account is connected; {FIX}. Send it again after that."
+        if room(cfg, accounts, "library") == 0:
+            return "Not saved: the library accounts are full. Free some space or add an account, then send it again."
+    if not webdav_up():
+        return "Not saved: the cloud accounts aren't being served right now (/status says why). Send it again later."
     month = datetime.now().strftime("%Y-%m")
     stamp = datetime.fromtimestamp(msg.get("date", time.time())).strftime("%Y-%m-%d %H%M%S")
     origin = forwarded_from(msg)
@@ -775,10 +1303,10 @@ def save_message(cfg, msg):
         url = f"https://api.telegram.org/file/bot{tg_token()}/{info['file_path']}"
         with urllib.request.urlopen(url, timeout=600) as r:
             data = r.read(TELEGRAM_MAX + 1)
-        dest = f"{LIBRARY}:Keep/_Inbox/{month}/{name}"
+        dest = f"{KEEP}:Keep/_Inbox/{month}/{name}"
         if exists(dest):
             stem, ext = os.path.splitext(name)
-            dest = f"{LIBRARY}:Keep/_Inbox/{month}/{stem}_{secrets.token_hex(3)}{ext}"
+            dest = f"{KEEP}:Keep/_Inbox/{month}/{stem}_{secrets.token_hex(3)}{ext}"
         rcat(dest, data)
         saved.append(dest.split(":", 1)[1])
     if text:
@@ -790,7 +1318,7 @@ def save_message(cfg, msg):
         else:
             title = (urllib.parse.urlparse(urls[0]).netloc if is_link else text.splitlines()[0])[:50]
         body = f"# {title}\n\n{text}\n\n---\nSaved {stamp}" + (f" · forwarded from {origin}" if origin else "") + "\n"
-        dest = f"{LIBRARY}:Keep/{folder}/{month}/{stamp} {safe_name(title)}.md"
+        dest = f"{KEEP}:Keep/{folder}/{month}/{stamp} {safe_name(title)}.md"
         rcat(dest, body.encode())
         saved.append(dest.split(":", 1)[1])
     if not saved:
@@ -812,11 +1340,15 @@ def forwarded_from(msg):
 
 def status_text():
     s = read_status()
-    phone, mirror, health = s.get("phone") or {}, s.get("mirror") or {}, s.get("health") or {}
+    phone, mirror = s.get("phone") or {}, s.get("mirror") or {}
     lines = ["Dragonfly Files"]
     lines.append(f"Phone: last backup {phone.get('updatedAt', 'never')}" + (f", {phone.get('waitingToDelete', 0)} waiting to be removed" if phone.get("updatedAt") else ""))
     lines.append(f"Mirror: {'ok' if mirror.get('ok') else 'failed' if mirror.get('lastRun') else 'not run yet'} {mirror.get('lastRun', '')}")
-    lines.append(f"Accounts: {'all ok' if health.get('ok') else 'see Dragonfly'} (checked {health.get('lastRun', 'never')})")
+    rows = (s.get("accounts") or {}).get("list") or []
+    bad = [a["name"] for a in rows if a["state"] not in ("ok", "full")]
+    lines.append(f"Accounts: {len(rows) - len(bad)} of {len(rows)} connected")
+    lines += [f"  {a['name']}: {a.get('error') or a['state']}" for a in rows if a["name"] in bad]
+    lines += [f"Paused: {v}" for k, v in read_state().items() if v and (k == "stopped" or k.endswith("Paused"))]
     return "\n".join(lines)
 
 
@@ -839,35 +1371,110 @@ def due_every(last, seconds, now=None):
     return last_t is None or (now - last_t).total_seconds() >= seconds
 
 
-def webdav_server():
-    """rclone serves every account as one WebDAV tree, for the file browser only."""
+_webdav = {"process": None}
+_wake = threading.Event()  # the accounts changed: don't wait for the next minute
+
+
+def webdav_up():
+    """True while the server that is signed in to the accounts answers."""
+    try:
+        with socket.create_connection(("127.0.0.1", int(WEBDAV_ADDR.rsplit(":", 1)[1])), timeout=2):
+            return True
+    except OSError:
+        return False
+
+
+def use_keep():
+    """Define the KEEP remote: the library, through the server."""
+    password = os.environ.get("FILES_WEBDAV_PASSWORD", "")
+    hidden = rclone("obscure", "-", data=password.encode(), timeout=30).stdout.decode().strip()
+    key = f"RCLONE_CONFIG_{KEEP.upper()}_"
+    with _env_lock:
+        _ENV.update({key + "TYPE": "webdav", key + "VENDOR": "rclone", key + "USER": WEBDAV_USER, key + "PASS": hidden,
+                     key + "URL": f"http://127.0.0.1:{WEBDAV_ADDR.rsplit(':', 1)[1]}/Library"})
+
+
+def restart_webdav():
+    """The accounts changed: serve the new set."""
+    p = _webdav["process"]
+    if p and p.poll() is None:
+        p.terminate()
+
+
+def webdav_server(cfg):
+    """rclone serves every connected account as one WebDAV tree, for the file browser only."""
     password = os.environ.get("FILES_WEBDAV_PASSWORD", "")
     if not password:
         log("webdav: FILES_WEBDAV_PASSWORD is not set; the file browser can't reach the accounts")
         return
     cache = os.environ.get("FILES_CACHE_SIZE", "2G")
+    crashed_at = 0.0
     while True:
-        log("webdav: serving every account to the file browser")
+        if not has_remote(BROWSE) or read_state().get("webdavPaused"):
+            time.sleep(5)  # no account is connected, or it waits for you
+            continue
+        env = rclone_env()
+        try:
+            pace()  # it signs in to every connected account, once, and stays signed in
+        except Refused:
+            time.sleep(60)
+            continue
+        log("webdav: serving the connected accounts to the file browser")
         p = subprocess.Popen(
             ["rclone", "--config", RCLONE_CONF, "serve", "webdav", f"{BROWSE}:", "--addr", WEBDAV_ADDR,
-             "--user", WEBDAV_USER, "--pass", password, "--dir-cache-time", "2m",
+             "--user", WEBDAV_USER, "--pass", password, "--dir-cache-time", "5m",
              "--vfs-cache-mode", "writes", "--vfs-cache-max-size", cache, "--vfs-cache-max-age", "6h",
              "--log-level", "NOTICE"],
-            env=_ENV,
+            env=env, stderr=subprocess.PIPE, text=True, errors="replace",
         )
+        _webdav["process"] = p
+        if rclone_env() != env:  # they changed while it started
+            p.terminate()
+        last = ""
+        for line in p.stderr:
+            print(line, end="", flush=True)
+            if "CRITICAL" in line or "Failed" in line:
+                last = line
         p.wait()
-        log(f"webdav: rclone exited ({p.returncode}); restarting in 10s")
-        time.sleep(10)
+        if rclone_env() != env:
+            continue  # restart_webdav: go on with the new accounts
+        # It stopped by itself. Set aside the account it names and go on with the others;
+        # without a name, start it once more and then leave it to you.
+        found = re.search(r'upstream "([^":]+):', last)
+        if found and set_aside(cfg, found.group(1), rclone_reason(last, p.returncode)) in AWAY:
+            use_accounts(cfg, read_state().get("accounts"))
+            _wake.set()
+            continue
+        reason = rclone_reason(last, p.returncode) if last else f"rclone exited ({p.returncode})"
+        if time.time() - crashed_at < 86400:
+            update_state(webdavPaused=f"the file manager's connection: {reason}")
+            report("the file manager's connection to your accounts", reason, "look at docker logs dragonfly-files-sync-1")
+        else:
+            log("webdav:", reason, "(starting it once more in 5 minutes)")
+            crashed_at = time.time()
+            time.sleep(300)
 
 
 def run_task(name, fn, *args):
+    """Run a task on its schedule. A failure waits for the next turn like a success does;
+    a refusal, or a third failure in a row, pauses the task until you resume it."""
     try:
         with task_lock(name):
             result = fn(*args)
-        update_state(**{f"{name}At": iso()})
+            if name == "organize" and not result["ok"]:  # some files couldn't be filed
+                raise RcloneError(result["message"])
+        update_state(**{f"{name}At": iso(), f"{name}Fails": 0})
         return result
+    except Busy:
+        return None
     except Exception as e:  # noqa: BLE001 - the service keeps going
+        fails = read_state().get(f"{name}Fails", 0) + 1
+        update_state(**{f"{name}At": iso(), f"{name}Fails": fails})
         log(f"{name}: failed:", e)
+        state, why = explain("", str(e))
+        if not isinstance(e, Refused) and (state in ("signin", "paused") or fails >= 3):
+            update_state(**{f"{name}Paused": f"{name}: {why}"})
+            report(name, why, "see docs/files.md, Troubleshooting")
         return None
 
 
@@ -884,10 +1491,12 @@ def serve():
             log("config:", e, "(checking again in 60s)")
             time.sleep(60)
     cfg = cfg_ref[0]
-    _ENV.update(remote_env(cfg))
+    use_keep()
+    accounts, _ = refresh_accounts(cfg)
+    publish_accounts(cfg, accounts)
     update_status("config", {"ok": True, "library": cfg["library"], "mirror": cfg["mirror"], "browse": cfg["browse"],
                              "root": cfg["root"], "mirrorHour": cfg["mirrorHour"], "healthDays": cfg["healthDays"]})
-    threading.Thread(target=webdav_server, daemon=True).start()
+    threading.Thread(target=webdav_server, args=(cfg,), daemon=True).start()
     threading.Thread(target=telegram_loop, args=(cfg_ref,), daemon=True).start()
     browser_ok_at = 0.0
     while True:
@@ -899,20 +1508,49 @@ def serve():
             except Exception as e:  # noqa: BLE001
                 update_status("browser", {"ok": False, "checkedAt": iso(), "message": str(e)[:300]})
                 log("browser:", e)
-        if due_every(state.get("phoneAt"), 900):
-            run_task("phone", task_phone)
-        if due_every(state.get("organizeAt"), cfg["organizeMinutes"] * 60):
-            run_task("organize", task_organize, cfg)
-        if due_daily(state.get("mirrorAt"), cfg["mirrorHour"]):
+        try:
+            if state.get("stopped") and not os.path.exists(os.path.join(CONFIG_DIR, ".resume")):
+                _wake.wait(60)  # until you resume
+                continue
+            accounts, changed = refresh_accounts(cfg)
+        except (RcloneError, ValueError, subprocess.TimeoutExpired) as e:
+            log("accounts:", e)
+            changed = False
+        if changed:
+            restart_webdav()
+        changed = changed or _wake.is_set()
+        _wake.clear()
+        if changed:
+            log("accounts: using", ", ".join(n for n, a in accounts.items() if a["state"] in CONNECTED) or "none")
+            if not (read_status().get("mirror") or {}).get("ok"):
+                update_state(mirrorAt=None)  # it may work now
+            if not (read_status().get("health") or {}).get("ok"):
+                update_state(healthAt=None)
+            state = read_state()
+
+        def due(task, when):
+            return when and not state.get(f"{task}Paused") and not state.get("stopped")
+
+        if has_remote(LIBRARY) and webdav_up():
+            if due("phone", due_every(state.get("phoneAt"), 1800)):
+                run_task("phone", task_phone)
+            if due("organize", due_every(state.get("organizeAt"), cfg["organizeMinutes"] * 60)):
+                run_task("organize", task_organize, cfg)
+        if due("mirror", due_daily(state.get("mirrorAt"), cfg["mirrorHour"])):
             run_task("mirror", task_mirror, cfg)
-        if due_every(state.get("healthAt"), cfg["healthDays"] * 86400):
+        if due("health", due_every(state.get("healthAt"), cfg["healthDays"] * 86400)):
             run_task("health", task_health, cfg)
-        time.sleep(60)
+        _wake.wait(60)
 
 
 def one_shot(name):
     cfg = load_config(remote_types())
-    _ENV.update(remote_env(cfg))
+    if name == "accounts":
+        accounts, _ = refresh_accounts(cfg, force=True)
+        print("\n".join(account_lines(cfg, accounts)))
+        return 0 if all(a["state"] in ("ok", "full") for a in accounts.values()) else 1
+    if name == "organize":
+        use_keep()
     fn = {"mirror": task_mirror, "health": task_health, "organize": task_organize}[name]
     with task_lock(name):
         result = fn(cfg)
@@ -921,16 +1559,39 @@ def one_shot(name):
     return 0 if result.get("ok", True) else 1
 
 
+def account_lines(cfg, accounts):
+    lines = []
+    for group, name in account_groups(cfg):
+        a = accounts.get(name) or {"state": "not checked yet"}
+        good = a["state"] in ("ok", "full")
+        text = f"{human(a['free'])} free of {human(a['total'])}" if good and "free" in a and "total" in a else a.get("error") or a["state"]
+        if a["state"] == "full":
+            text += " (full: no new files go here)"
+        lines.append(f"{'✓' if good else '✗'} {name} ({group}): {text}")
+    return lines
+
+
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else "run"
     if cmd == "run":
         serve()
-    elif cmd in ("mirror", "health", "organize"):
+    elif cmd in ("accounts", "mirror", "health", "organize"):
         return one_shot(cmd)
+    elif cmd == "resume":
+        print(resume(argv[2] if len(argv) > 2 else None))
     elif cmd == "status":
         print(json.dumps(read_status(), indent=2))
     elif cmd == "phone-config":
-        print(phone_config(load_config(remote_types())))
+        cfg = load_config(remote_types())
+        accounts = read_state().get("accounts")
+        try:
+            print(phone_config(cfg, accounts))
+        except ConfigError as e:
+            print(e, file=sys.stderr)
+            return 1
+        left_out = [r for r in cfg["library"] if accounts and accounts.get(r, {}).get("state") not in ("ok", "full")]
+        if left_out:
+            print(f"left out, not connected: {', '.join(left_out)}. Once connected, make the phone's files again.", file=sys.stderr)
     elif cmd == "check-config":
         try:
             cfg = load_config(remote_types())
@@ -941,6 +1602,7 @@ def main(argv):
         print(f"✓ mirror (group B): {', '.join(cfg['mirror']) or 'none: the library has no second copy'}")
         if cfg["browse"]:
             print(f"✓ browse only: {', '.join(cfg['browse'])}")
+        print("\n".join(account_lines(cfg, read_state().get("accounts") or {})))
     else:
         print(__doc__)
         return 2
@@ -948,4 +1610,7 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    try:
+        sys.exit(main(sys.argv))
+    except (ConfigError, RcloneError, Busy) as err:
+        sys.exit(f"✗ {err}")

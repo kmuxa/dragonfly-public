@@ -36,11 +36,13 @@ type event struct {
 type cached struct {
 	at     time.Time
 	events []event
+	err    error
 }
 
 var (
-	now    = time.Now // swapped in tests
-	client = &http.Client{Timeout: 15 * time.Second}
+	now = time.Now // swapped in tests
+	// An ICS link is private: the address itself is your sign-in.
+	client = &http.Client{Timeout: 15 * time.Second, Transport: newGuard(nil, true)}
 	mu     sync.Mutex
 	cache  = map[string]cached{}
 )
@@ -147,7 +149,7 @@ func load(name string, urls []string) ([]event, error) {
 	c, ok := cache[name]
 	mu.Unlock()
 	if ok && time.Since(c.at) < cacheTTL {
-		return c.events, nil
+		return c.events, c.err // a failure is kept too, not asked again at once
 	}
 
 	start, end := now().AddDate(0, 0, -1), now().AddDate(0, 6, 0)
@@ -155,6 +157,9 @@ func load(name string, urls []string) ([]event, error) {
 	for _, u := range urls {
 		evs, err := fetch(u, start, end)
 		if err != nil {
+			mu.Lock()
+			cache[name] = cached{at: time.Now(), err: err}
+			mu.Unlock()
 			return nil, err
 		}
 		events = append(events, evs...)

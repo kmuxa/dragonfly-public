@@ -158,6 +158,25 @@ func TestFilesView(t *testing.T) {
 		t.Fatalf("failed account %+v", v.Accounts[1])
 	}
 
+	// The accounts as last checked win over the monthly check's list.
+	now2 := filesStatus{}
+	json.Unmarshal([]byte(`{"accounts": {"checkedAt": "2026-12-29T11:00:00Z", "list": [
+	  {"name": "mega", "group": "library", "state": "signin", "error": "needs a fresh 2FA code"},
+	  {"name": "koofr", "group": "library", "state": "ok", "total": 10737418240, "used": 0, "free": 10737418240},
+	  {"name": "gdrive", "group": "mirror", "state": "full", "total": 1073741824, "used": 1073741824, "free": 0}]},
+	  "mirror": {"lastRun": "2026-12-29T03:00:00Z", "ok": true, "note": "without mega (not connected)"},
+	  "health": {"lastRun": "2026-12-01T03:00:00Z", "ok": false, "accounts": [{"name": "old"}]}}`), &now2)
+	v = buildFilesView(&now2, now)
+	if v.State != "warn" || !strings.Contains(v.Summary, "1 of 3 accounts need attention: mega") {
+		t.Fatalf("accounts: %q %q", v.State, v.Summary)
+	}
+	if len(v.Accounts) != 3 || v.Accounts[0].OK || v.Accounts[0].Text != "needs a fresh 2FA code" || !v.Accounts[2].OK || !strings.Contains(v.Accounts[2].Text, "full: new files go") {
+		t.Fatalf("accounts %+v", v.Accounts)
+	}
+	if m := v.Lines[1]; m.State != "warn" || !strings.Contains(m.Text, "without mega") {
+		t.Fatalf("mirror note %+v", m)
+	}
+
 	// Nothing yet: waiting, with the next step.
 	v = buildFilesView(&filesStatus{}, now)
 	if v.State != "waiting" || !strings.Contains(v.Lines[0].Text, "--files-phone") {

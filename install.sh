@@ -567,11 +567,13 @@ files_dir() {
 files_on() { [[ $(env_get "$COMPOSE_ENV" FILES_ENABLED) == 1 ]]; }
 
 # rclone as you, on your rclone.conf; interactive when the terminal is.
+# It shares the server's network, so a browser sign-in (rclone listens on
+# 127.0.0.1:53682 meanwhile) can be reached through an SSH tunnel.
 rclone_run() {
   local tty=()
   [[ -t 0 ]] && tty=(-it)
-  docker run --rm "${tty[@]}" --user "$(id -u):$(id -g)" -e HOME=/tmp -e RCLONE_CONFIG=/config/rclone.conf \
-    -v "$(files_dir):/config" "$RCLONE_IMAGE" "$@"
+  docker run --rm "${tty[@]}" --network host --user "$(id -u):$(id -g)" -e HOME=/tmp -e RCLONE_CONFIG=/config/rclone.conf \
+    -e RCLONE_MEGA_2FA -v "$(files_dir):/config" "$RCLONE_IMAGE" "$@"
 }
 files_remotes() { rclone_run listremotes </dev/null 2>/dev/null | tr -d '\r' | sed 's/:$//'; }
 
@@ -585,29 +587,225 @@ json_names() { # "names" "known names, one per line"
   printf '[%s]' "$out"
 }
 
+# One option of a remote, from rclone.conf.
+files_option() { # remote option
+  R="[$1]" K=$2 awk '$0 == ENVIRON["R"] { on = 1; next } /^\[/ { on = 0 }
+    on && match($0, /^[^=]*=/) { k = substr($0, 1, RLENGTH - 1); gsub(/[ \t]/, "", k)
+      if (k == ENVIRON["K"]) { v = substr($0, RLENGTH + 1); sub(/^[ \t]+/, "", v); print v; exit } }' "$(files_dir)/rclone.conf"
+}
+
+# Sign in to an account and read its free space. Sets FILES_SAID to the space, or to the error.
+files_try() { # remote [rclone options]
+  local name=$1 out
+  shift
+  if out=$(rclone_run about "$name:" --json --retries 1 --low-level-retries 1 --contimeout 20s "$@" </dev/null 2>&1); then
+    FILES_SAID=$(sed -n '/^{/,/^}/p' <<<"$out" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+if d.get("total") == 0 and not d.get("used"):
+    print("NOSPACE")
+elif "free" in d and "total" in d:
+    print("%.1f GB free of %.1f GB" % (d["free"] / 2**30, d["total"] / 2**30))' 2>/dev/null) || FILES_SAID=""
+    return 0
+  fi
+  FILES_SAID=$(grep -E 'ERROR|CRITICAL|Failed' <<<"$out" | tail -n 1 | cut -c 1-300)
+  return 1
+}
+
+# Mega locks an account after too many sign-ins, so this makes two at most, and
+# after "too many" none for a day.
+files_mega_code() { # remote: sign in with a code that is still valid; rclone then keeps the session
+  local name=$1 code tries=0
+  echo "  $name uses two-factor sign-in. A code lasts about 30 seconds and works once, so wait for a new one"
+  echo "  to appear in your authenticator app, then type it straight away. It's used at once."
+  while :; do
+    code=$(ask "6-digit code for $name (Enter to skip)")
+    code=${code//[[:space:]]/}
+    [[ -n $code ]] || return 1
+    [[ $code =~ ^[0-9]{6}$ ]] || { warn "that isn't 6 digits"; continue; }
+    [[ -z $(files_option "$name" session_id) ]] ||
+      rclone_run config update "$name" session_id "" master_key "" --non-interactive </dev/null >/dev/null 2>&1 || true
+    if RCLONE_MEGA_2FA=$code files_try "$name"; then return 0; fi
+    [[ $FILES_SAID == *"The upload failed"* ]] || return 1 # Mega's way of saying: wrong code
+    tries=$((tries + 1))
+    if ((tries >= 2)); then
+      FILES_SAID="Mega refused two codes. To keep the account safe, that's all for now: check the phone's clock is set automatically, then run ./install.sh --files again later"
+      return 1
+    fi
+    warn "Mega refused that code. Wait for the next one; this is the last try for now."
+  done
+}
+
+files_browser_signin() { # remote type
+  local name=$1 kind=$2 other
+  cat <<MSG
+  $name signs in through a browser. rclone asks "Use web browser to automatically authenticate?". Either:
+    y  On the computer with your browser, open a second terminal and leave this running:
+         ssh -L 53682:localhost:53682 $(id -un)@$(hostname)
+       (over Tailscale, use this server's Tailscale name). Then answer y here and open the
+       http://127.0.0.1:53682/auth?... link rclone prints in that browser. Nothing to copy back.
+    n  If rclone is installed on that computer: answer n, run the "rclone authorize" command it
+       prints there, sign in, and paste the whole result (the text between the arrows) back here.
+MSG
+  [[ $kind != drive ]] || echo '  At "Configure this as a Shared Drive (Team Drive)?" answer n: that is for Google Workspace teams.'
+  rclone_run config reconnect "$name:" || return 1
+  if files_try "$name"; then return 0; fi
+  if [[ $kind == pcloud && $FILES_SAID == *access_token* ]]; then
+    # pCloud keeps each account in the US or the EU, and a pasted token doesn't say which.
+    other=eapi.pcloud.com
+    [[ $(files_option "$name" hostname) != "$other" ]] || other=api.pcloud.com
+    if files_try "$name" --pcloud-hostname "$other"; then
+      rclone_run config update "$name" hostname "$other" config_refresh_token=false --non-interactive </dev/null >/dev/null 2>&1
+      return 0
+    fi
+  fi
+  return 1
+}
+
+# Sign in to one account now, asking for what it lacks, so problems show here
+# and not hours later.
+files_connect() { # remote
+  local name=$1 kind done=0 until
+  kind=$(files_option "$name" type)
+  FILES_SAID=""
+  until=$(cat "$(files_dir)/.wait-$name" 2>/dev/null) || until=0
+  if [[ $until =~ ^[0-9]+$ ]] && (($(date +%s) < until)); then
+    warn "$name: left alone until $(date -d "@$until" '+%a %H:%M'), because the provider said there were too many sign-ins"
+    return 1
+  fi
+  if [[ $kind == mega && -n $(files_option "$name" 2fa) && -z $(files_option "$name" session_id) ]]; then
+    files_mega_code "$name" && done=1 # the saved code has expired: don't even try it
+  elif [[ $kind =~ ^(drive|pcloud|onedrive|dropbox|box)$ && -z $(files_option "$name" token)$(files_option "$name" service_account_file)$(files_option "$name" access_token) ]]; then
+    files_browser_signin "$name" "$kind" && done=1
+  elif files_try "$name"; then
+    done=1
+  elif [[ $kind == mega && $FILES_SAID == *@(Multi-factor|"expired user session")* ]]; then
+    files_mega_code "$name" && done=1
+  elif [[ $kind =~ ^(drive|pcloud|onedrive|dropbox|box)$ && $FILES_SAID == *@(token|reconnect|invalid_grant)* ]]; then
+    warn "$name: its sign-in has expired or was refused"
+    files_browser_signin "$name" "$kind" && done=1
+  fi
+  if ((done)); then
+    if [[ $FILES_SAID == NOSPACE ]]; then
+      warn "$name: signed in, but the provider gives it no storage (0 GB), so nothing can be saved there"
+      [[ $kind != filen ]] || echo "    Filen gives no free storage to accounts made through a VPN, proxy or hosting network (docs/files.md)."
+      return 0
+    fi
+    rm -f "$(files_dir)/.wait-$name"
+    printf '%s\n' "$name" >>"$(files_dir)/.resume" # files-sync may use it again
+    ok "$name: connected${FILES_SAID:+, $FILES_SAID}"
+    return 0
+  fi
+  case $kind:$FILES_SAID in
+    mega:*"Too many concurrent IP"*)
+      echo $(($(date +%s) + 86400)) >"$(files_dir)/.wait-$name"
+      warn "$name: Mega is refusing sign-ins after too many of them. It's left alone for a day; check meanwhile that you can sign in on mega.nz, then run ./install.sh --files" ;;
+    mega:*"not found"*) warn "$name: Mega doesn't know this email and password; change them in rclone (e = edit)" ;;
+    *:) warn "$name: skipped, not connected; run ./install.sh --files to sign in" ;;
+    *) warn "$name: not connected: $FILES_SAID" ;;
+  esac
+  return 1
+}
+
+# Several accounts at one provider: most allow one free account per person, and
+# can suspend them all. Only used once you say it's fine; until then the first is.
+files_several() {
+  local kind names label answer
+  for kind in mega koofr pcloud filen; do
+    names=$(files_json several "$kind")
+    [[ -n $names ]] || continue
+    label=${kind^}
+    warn "you have more than one $label account: $names"
+    echo "    Most providers allow one free account per person: Koofr's and pCloud's terms say so, and that they"
+    echo "    can suspend the others. Say y only if these belong to different people, or are paid for."
+    answer=$(ask "Use them all? y/n" n)
+    if [[ $answer == [yY]* ]]; then files_json allow "$kind"; else ok "only the first $label account is used; the others are never contacted"; fi
+  done
+}
+
+# files.json: "several KIND" names a provider's accounts if there are more than one
+# and you haven't allowed it, "allow KIND" does, "used" lists the accounts to sign in to.
+files_json() { # command [kind]
+  python3 - "$(files_dir)" "$@" <<'PY'
+import configparser, json, os, sys
+folder, command, kind = sys.argv[1], sys.argv[2], (sys.argv[3:] or [""])[0]
+path = os.path.join(folder, "files.json")
+conf = configparser.RawConfigParser(strict=False)
+conf.read(os.path.join(folder, "rclone.conf"), encoding="utf-8")
+with open(path, encoding="utf-8") as f:
+    data = json.load(f)
+allowed = data.get("severalAllowed", [])
+names = [n for g in ("library", "mirror", "browse") for n in data.get(g, []) if conf.has_section(n)]
+of = lambda k: [n for n in names if conf.get(n, "type", fallback="") == k]
+if command == "several" and kind not in allowed and len(of(kind)) > 1:
+    print(", ".join(of(kind)))
+elif command == "allow":
+    data["severalAllowed"] = sorted({*allowed, kind})
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+elif command == "used":
+    held = {n for k in ("mega", "koofr", "pcloud", "filen") if k not in allowed for n in of(k)[1:]}
+    print("\n".join(n for n in names if n not in held))
+PY
+}
+files_used() { files_json used; }
+
+files_connect_all() { # remotes, one per line
+  local name waiting=0
+  step "signing in to each account"
+  # On descriptor 3, so the questions can read the terminal.
+  while IFS= read -r name <&3; do
+    [[ -n $name ]] || continue
+    files_connect "$name" || waiting=$((waiting + 1))
+  done 3<<<"$1"
+  ((waiting == 0)) || warn "$waiting account(s) not connected yet. The others work without them; run ./install.sh --files again for these"
+}
+
+# While you change accounts, files-sync mustn't use (or sign in to) them.
+files_pause() {
+  [[ -n $(compose ps -q --status running files-sync 2>/dev/null) ]] || return 0
+  trap 'compose start files-sync </dev/null >/dev/null 2>&1 || true' EXIT
+  compose stop files-sync </dev/null >/dev/null 2>&1 || true
+}
+
 configure_files_accounts() {
   local dir remotes answer
   dir=$(files_dir)
   remotes=$(files_remotes)
   [[ -t 0 ]] || { [[ -n $remotes ]] || warn "no cloud accounts yet: run ./install.sh --files from a terminal"; return 0; }
   if [[ -z $remotes ]]; then
-    echo "  Add each cloud account with rclone (n = new remote). Short names help: mega, koofr, gdrive, pcloud, filen."
-    echo "  Google Drive and pCloud: answer \"n\" to \"Use web browser\", then run the rclone authorize command it"
-    echo "  shows on a computer with a browser (docs/files.md explains). Mega, Koofr, Filen: email and password"
-    echo "  (Koofr: an app password from its settings). Quit rclone with q when every account is in."
     answer=y
   else
     ok "cloud accounts in rclone: $(tr '\n' ' ' <<<"$remotes")"
     answer=$(ask "Add or change cloud accounts now? y/n" n)
   fi
+  files_pause
   if [[ $answer == [yY]* ]]; then
+    cat <<'MSG'
+  Add each cloud account with rclone: n = new remote, a short name (mega, koofr, gdrive, pcloud, filen),
+  the provider's number, then its questions. Press Enter for anything not mentioned here. q when all are in.
+    Mega          email and password. 2fa: any 6 digits if you use two-factor sign-in, else Enter;
+                  you're asked for a fresh code right after this.
+    Koofr         email and an app password (Koofr > Preferences > Password > App passwords).
+    Filen         email, password and an API key (the Filen CLI's export-api-key command).
+    Google Drive  your own client_id and client_secret (Google is retiring rclone's shared one),
+                  scope 1 (full access), Shared Drive: n.
+    pCloud        client_id and client_secret: Enter.
+  At "Use web browser to automatically authenticate?" for Drive and pCloud, y needs an SSH tunnel to this
+  server and n needs rclone on another computer. docs/files.md ("Signing in through a browser") has both.
+MSG
     rclone_run config || warn "rclone config ended with an error"
     remotes=$(files_remotes)
   fi
   [[ -n $remotes ]] || { warn "no cloud accounts yet; run ./install.sh --files again to add them"; return 0; }
   if [[ -f $dir/files.json ]]; then
     answer=$(ask "Keep the groups in $dir/files.json? y/n" y)
-    [[ $answer == [yY]* ]] && return 0
+    if [[ $answer == [yY]* ]]; then
+      files_several
+      files_connect_all "$(files_used)"
+      return 0
+    fi
   fi
   echo "  Group A, the library: the phone backs up here. Group B, the mirror: a nightly copy of group A."
   echo "  Give each group about the same free space; the library can't hold more than the mirror can copy."
@@ -629,11 +827,14 @@ configure_files_accounts() {
   "browse": $browse,
   "mirrorHour": 3,
   "healthDays": 30,
-  "trashDays": 30
+  "trashDays": 30,
+  "severalAllowed": []
 }
 JSON
   )
   ok "groups saved in $dir/files.json (edit it to change the mirror hour and the rest; docs/files.md)"
+  files_several
+  files_connect_all "$(files_used)"
 }
 
 configure_files() { # 0: just repair, without questions about accounts
@@ -1015,7 +1216,8 @@ main() {
       configure_files
       build
       start
-      ok "Dragonfly Files is starting; its first check of every account and first mirror run begin now"
+      trap - EXIT
+      ok "Dragonfly Files is starting; it checks every account and its free space, then runs the first mirror"
       step "watch them: docker compose --project-directory $DEPLOY logs -f files-sync"
       step "your phone next: ./install.sh --files-phone"
       ;;
